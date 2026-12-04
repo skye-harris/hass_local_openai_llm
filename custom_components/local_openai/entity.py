@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import demoji
 import openai
 from homeassistant.components import conversation
+from homeassistant.components.intent import async_device_supports_timers
 from homeassistant.const import CONF_MODEL
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
@@ -520,6 +521,9 @@ class LocalAiEntity(Entity):
                 "device": device,
                 "area": area,
                 "floor": floor,
+                "supports_timers": bool(
+                    device_id and async_device_supports_timers(self.hass, device_id)
+                ),
             }
 
             context_opts = self.options.get(CONF_CONTEXT_INJECTION_OPTS, {})
