@@ -610,6 +610,67 @@ class TestMaybeInjectContext:
         assert "Device: None" in injected["content"]
         assert "Area: None" in injected["content"]
 
+    @pytest.mark.parametrize("supports_timers", [True, False])
+    async def test_injection_template_supports_timers(
+        self, mock_entity, hass, mock_config_entry, supports_timers
+    ):
+        """Test that supports_timers reflects the requesting device's timer support."""
+        from homeassistant.helpers import device_registry as dr
+
+        custom_template = "Timers: {{ supports_timers }}"
+        mock_entity.subentry.data = injection_config(
+            CONF_CONTENT_INJECTION_METHOD_USER,
+            extra={CONF_CONTEXT_INJECTION_TEMPLATE: custom_template},
+        )
+
+        messages = _make_messages(["system", "user"])
+        mock_input = MagicMock(spec=ha_conversation.ConversationInput)
+
+        dev_reg = dr.async_get(hass)
+        device = dev_reg.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            connections=set(),
+            identifiers={"test_device"},
+        )
+        mock_input.device_id = device.id
+
+        with patch(
+            "custom_components.local_openai.entity.async_device_supports_timers",
+            return_value=supports_timers,
+        ) as mock_supports_timers:
+            result_messages, _ = await mock_entity._maybe_inject_context(
+                messages,
+                CONF_CONTENT_INJECTION_METHOD_USER,
+                [],
+                mock_input,
+            )
+
+        mock_supports_timers.assert_called_once_with(hass, device.id)
+        injected = result_messages[-2]
+        assert f"Timers: {supports_timers}" in injected["content"]
+
+    async def test_injection_template_supports_timers_no_device(self, mock_entity):
+        """Test that supports_timers is False when no device is provided."""
+        custom_template = "{% if not supports_timers %}No timers{% endif %}"
+        mock_entity.subentry.data = injection_config(
+            CONF_CONTENT_INJECTION_METHOD_USER,
+            extra={CONF_CONTEXT_INJECTION_TEMPLATE: custom_template},
+        )
+
+        messages = _make_messages(["system", "user"])
+        mock_input = MagicMock(spec=ha_conversation.ConversationInput)
+        mock_input.device_id = None
+
+        result_messages, _ = await mock_entity._maybe_inject_context(
+            messages,
+            CONF_CONTENT_INJECTION_METHOD_USER,
+            [],
+            mock_input,
+        )
+
+        injected = result_messages[-2]
+        assert "No timers" in injected["content"]
+
     async def test_injection_template_render_failure_raises(self, mock_entity):
         """Test that invalid template raises RuntimeError."""
         invalid_template = "{{ this is invalid jinja syntax"
