@@ -266,6 +266,7 @@ configured on the vLLM server rather than per request:
 
 This integration supports injecting dynamic content into the active Conversation Agent prompt when making a request.
 The injected content is rendered from a Jinja2 template and inserted before the current user message.
+Usage of this feature is intended to contain the date/time per the default template, and removes Assists `GetDateTime` tool from the tools provide to the LLM.
 
 ### Configuration
 
