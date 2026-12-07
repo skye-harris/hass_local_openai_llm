@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import demoji
 import openai
 from homeassistant.components import conversation
+from homeassistant.components.intent import async_device_supports_timers
 from homeassistant.const import CONF_MODEL
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
@@ -45,6 +46,7 @@ from .const import (
     CONF_CHAT_TEMPLATE_OPTS,
     CONF_CONTENT_INJECTION_METHOD,
     CONF_CONTENT_INJECTION_METHOD_ASSISTANT,
+    CONF_CONTENT_INJECTION_METHOD_SYSTEM,
     CONF_CONTENT_INJECTION_METHOD_TOOL,
     CONF_CONTENT_INJECTION_METHOD_USER,
     CONF_CONTEXT_INJECTION_OPTS,
@@ -102,6 +104,8 @@ class GenerationMetadata:
     timings: dict | None = None
     usage: dict | None = None
     finish_reason: str | None = None
+    # True once the generation produced visible text or a tool call
+    emitted_output: bool = False
 
 
 @dataclass
@@ -210,6 +214,17 @@ def b64_file(file_path: Path) -> str:
 
 def _make_uuid(identifier: str) -> str:
     return str(uuid.uuid5(namespace=uuid.NAMESPACE_OID, name=identifier))
+
+
+def _usage_details_as_dict(details: Any) -> dict | None:
+    """Serialize an OpenAI usage-details model to a plain dict for event payloads."""
+    if details is None:
+        return None
+    if hasattr(details, "model_dump"):
+        return details.model_dump(exclude_none=True)
+    if isinstance(details, dict):
+        return dict(details)
+    return None
 
 
 class LocalAiEntity(Entity):
@@ -437,7 +452,16 @@ class LocalAiEntity(Entity):
             method,
             inject_content,
         )
-        if method == CONF_CONTENT_INJECTION_METHOD_TOOL:
+        if method == CONF_CONTENT_INJECTION_METHOD_SYSTEM:
+            inject_content = "\n\n".join(inject_content)
+            messages.insert(
+                -1,
+                ChatCompletionSystemMessageParam(
+                    role="system",
+                    content=inject_content,
+                ),
+            )
+        elif method == CONF_CONTENT_INJECTION_METHOD_TOOL:
             inject_content = "\n\n".join(inject_content)
             messages.insert(
                 -1,
@@ -497,6 +521,9 @@ class LocalAiEntity(Entity):
                 "device": device,
                 "area": area,
                 "floor": floor,
+                "supports_timers": bool(
+                    device_id and async_device_supports_timers(self.hass, device_id)
+                ),
             }
 
             context_opts = self.options.get(CONF_CONTEXT_INJECTION_OPTS, {})
@@ -629,8 +656,8 @@ class LocalAiEntity(Entity):
         self,
         stream: AsyncStream[ChatCompletionChunk],
         strip_emojis: bool,
+        meta: GenerationMetadata,
         conversation_id: str | None = None,
-        meta: GenerationMetadata | None = None,
     ) -> AsyncGenerator[conversation.AssistantContentDeltaDict, None]:
         """Transform a streaming OpenAI response to ChatLog format."""
         new_msg = True
@@ -648,10 +675,7 @@ class LocalAiEntity(Entity):
 
             # The final include_usage chunk carries usage with an empty choices
             # list, so it must be captured before choice-less chunks are skipped.
-            if (
-                meta is not None
-                and (usage := getattr(event, "usage", None)) is not None
-            ):
+            if (usage := getattr(event, "usage", None)) is not None:
                 meta.usage = usage
 
             _LOGGER.debug(event)
@@ -662,7 +686,7 @@ class LocalAiEntity(Entity):
             choice = event.choices[0]
             delta = choice.delta
 
-            if not first_token_recorded and meta is not None and meta.request_start:
+            if not first_token_recorded and meta.request_start:
                 has_token = (
                     (delta.content is not None)
                     or (
@@ -749,6 +773,8 @@ class LocalAiEntity(Entity):
 
                 if seen_visible:
                     chunk["content"] = content
+                    if content:
+                        meta.emitted_output = True
 
             tool_error_deltas: list[dict] = []
             if choice.finish_reason:
@@ -756,7 +782,7 @@ class LocalAiEntity(Entity):
                 meta.finish_reason = choice.finish_reason
 
                 # Capture tool names before they're processed/cleared
-                if meta is not None and pending_tool_calls:
+                if pending_tool_calls:
                     meta.tool_names = [tc["name"] for tc in pending_tool_calls.values()]
 
                 if pending_tool_calls:
@@ -799,6 +825,7 @@ class LocalAiEntity(Entity):
 
                     _LOGGER.debug("Calling tools: %s", parsed_tool_calls)
                     chunk["tool_calls"] = parsed_tool_calls
+                    meta.emitted_output = True
                     pending_tool_calls.clear()
 
             if (
@@ -912,6 +939,7 @@ class LocalAiEntity(Entity):
         """Run the LLM agent loop with tool call iteration."""
         halt_requested = False
         strip_emojis = self.options.get(CONF_STRIP_EMOJIS)
+        empty_retry_used = False
 
         for iteration in range(MAX_TOOL_ITERATIONS):
             context.iteration = iteration
@@ -990,10 +1018,12 @@ class LocalAiEntity(Entity):
                         "prompt_tokens": meta.usage.prompt_tokens,
                         "completion_tokens": meta.usage.completion_tokens,
                         "total_tokens": meta.usage.total_tokens,
-                        "completion_tokens_details": (
+                        "completion_tokens_details": _usage_details_as_dict(
                             meta.usage.completion_tokens_details
                         ),
-                        "prompt_tokens_details": meta.usage.prompt_tokens_details,
+                        "prompt_tokens_details": _usage_details_as_dict(
+                            meta.usage.prompt_tokens_details
+                        ),
                     }
 
                 timings_dict: dict[str, Any] = {}
@@ -1038,6 +1068,26 @@ class LocalAiEntity(Entity):
 
             if not chat_log.unresponded_tool_results:
                 break
+
+            if meta.emitted_output:
+                # Re-arm the retry budget for the next empty turn.
+                empty_retry_used = False
+            elif empty_retry_used:
+                # The model answered the tool results with nothing at all on the retry
+                # as well. Sending the same request again until MAX_TOOL_ITERATIONS only
+                # hides that, so fail the request.
+                msg = (
+                    "The model returned an empty response to the tool results. "
+                    "Check the model and its chat template."
+                )
+                raise HomeAssistantError(msg)
+            else:
+                # The model answered the tool results with nothing at all. Send the
+                # same request again (sampling may differ) and fail if it does so again.
+                _LOGGER.warning(
+                    "Model returned an empty response to tool results, retrying once"
+                )
+                empty_retry_used = True
 
         return halt_requested
 

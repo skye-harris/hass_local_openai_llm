@@ -266,6 +266,7 @@ configured on the vLLM server rather than per request:
 
 This integration supports injecting dynamic content into the active Conversation Agent prompt when making a request.
 The injected content is rendered from a Jinja2 template and inserted before the current user message.
+Usage of this feature is intended to contain the date/time per the default template, and removes Assists `GetDateTime` tool from the tools provide to the LLM.
 
 ### Configuration
 
@@ -274,12 +275,15 @@ current date and time, but you can customize it to include any dynamic content.
 
 **Context injection role** — Where to insert the rendered content:
 
+#### <u>System</u>:
+
+The content is inserted as an additional `System` message to the model, before the current user message.
+
+As long as the model does not reject it, this is the recommended method to use. Not all model chat templates will render these out, but support is becoming more widespread.
+
 #### <u>Tool Result</u>:
 
 The content is inserted as a `Tool Call Result` message to the model, before the current user message.
-
-As long as the model does not reject it, this is the recommended method to use and produces the most reliable results
-during testing.
 
 #### <u>Assistant</u>:
 
@@ -306,6 +310,7 @@ The template is rendered with access to the standard HomeAssistant template envi
 - `device` — The `DeviceEntry` object for the requesting device, or `None`
 - `area` — The `AreaEntry` object for the device's area, or `None`
 - `floor` — The `FloorEntry` object for the area's floor, or `None`
+- `supports_timers` — `True` if the requesting device can handle timers, otherwise `False`
 
 Available attributes on objects:
 
