@@ -54,6 +54,8 @@ from .const import (
     CONF_CONTEXT_INJECTION_TEMPLATE_DEFAULT,
     CONF_CUSTOM_HEADERS,
     CONF_MAX_MESSAGE_HISTORY,
+    CONF_PARALLEL_TOOL_CALLS_DISABLED,
+    CONF_PARALLEL_TOOL_CALLS_ENABLED,
     CONF_PASS_SESSION_ID,
     CONF_REQUEST_BODY_OPTS,
     CONF_REQUEST_BODY_PARAMETERS,
@@ -210,6 +212,20 @@ def _format_tool(
 def b64_file(file_path: Path) -> str:
     """Retrieve the base64 encoded file contents."""
     return base64.b64encode(file_path.read_bytes()).decode("utf-8")
+
+
+def resolve_parallel_tool_calls(value: str | None) -> bool | None:
+    """
+    Resolve the stored parallel_tool_calls selection to a boolean.
+
+    "disabled" maps to False, "enabled" maps to True. Unset (None) — or any
+    unrecognized value — maps to None so nothing is sent to the API.
+    """
+    if value == CONF_PARALLEL_TOOL_CALLS_DISABLED:
+        return False
+    if value == CONF_PARALLEL_TOOL_CALLS_ENABLED:
+        return True
+    return None
 
 
 def _make_uuid(identifier: str) -> str:
@@ -845,7 +861,7 @@ class LocalAiEntity(Entity):
         structure: vol.Schema | None = None,
         user_input: conversation.ConversationInput | None = None,
         *,
-        parallel_tool_calls: bool = False,
+        parallel_tool_calls: bool | None = None,
     ) -> None:
         """Generate an answer for the chat log."""
         options = self.options
@@ -856,12 +872,14 @@ class LocalAiEntity(Entity):
 
         model_args = {
             "model": await self._async_get_model(chat_log),
-            "parallel_tool_calls": parallel_tool_calls,
             "extra_headers": {
                 "HTTP-Referer": "https://github.com/skye-harris/hass_local_openai_llm",
                 "X-Title": "Home Assistant",
             },
         }
+        # Omit when unset; leave parallel_tool_calls to the provider default.
+        if parallel_tool_calls is not None:
+            model_args["parallel_tool_calls"] = parallel_tool_calls
 
         context = AgentContext(conversation_id=chat_log.conversation_id)
 

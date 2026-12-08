@@ -106,6 +106,8 @@ from .const import (
     CONF_LOCALAI_CONFIG,
     CONF_MAX_MESSAGE_HISTORY,
     CONF_PARALLEL_TOOL_CALLS,
+    CONF_PARALLEL_TOOL_CALLS_DISABLED,
+    CONF_PARALLEL_TOOL_CALLS_ENABLED,
     CONF_PASS_SESSION_ID,
     CONF_REQUEST_BODY_OPTS,
     CONF_REQUEST_BODY_PARAMETERS,
@@ -365,7 +367,7 @@ def _is_decision_model(model: object) -> bool:
 class LocalAiConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Local OpenAI LLM."""
 
-    VERSION = 5
+    VERSION = 6
 
     @classmethod
     @callback
@@ -659,10 +661,24 @@ class ConversationFlowHandler(LocalAiSubentryFlowHandler):
                     options=llm_apis, multiple=True, mode=SelectSelectorMode.DROPDOWN
                 )
             ),
-            vol.Required(
+            vol.Optional(
                 CONF_PARALLEL_TOOL_CALLS,
-                default=True,
-            ): bool,
+                default=CONF_PARALLEL_TOOL_CALLS_ENABLED,
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(
+                            value=CONF_PARALLEL_TOOL_CALLS_ENABLED,
+                            label="Enabled",
+                        ),
+                        SelectOptionDict(
+                            value=CONF_PARALLEL_TOOL_CALLS_DISABLED,
+                            label="Disabled",
+                        ),
+                    ],
+                    mode=SelectSelectorMode.DROPDOWN,
+                ),
+            ),
             vol.Required(
                 CONF_STRIP_EMOJIS,
                 default=False,
@@ -953,10 +969,24 @@ class AITaskDataFlowHandler(LocalAiSubentryFlowHandler):
                         ): SelectSelector(
                             SelectSelectorConfig(options=llm_apis, multiple=True),
                         ),
-                        vol.Required(
+                        vol.Optional(
                             CONF_PARALLEL_TOOL_CALLS,
-                            default=True,
-                        ): bool,
+                            default=CONF_PARALLEL_TOOL_CALLS_ENABLED,
+                        ): SelectSelector(
+                            SelectSelectorConfig(
+                                options=[
+                                    SelectOptionDict(
+                                        value=CONF_PARALLEL_TOOL_CALLS_ENABLED,
+                                        label="Enabled",
+                                    ),
+                                    SelectOptionDict(
+                                        value=CONF_PARALLEL_TOOL_CALLS_DISABLED,
+                                        label="Disabled",
+                                    ),
+                                ],
+                                mode=SelectSelectorMode.DROPDOWN,
+                            ),
+                        ),
                     },
                 ),
             ),

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.local_openai import async_migrate_entry, async_setup_entry
 from custom_components.local_openai.const import (
+    CONF_AI_TASK_TOOLS_SECTION,
     CONF_BASE_URL,
     CONF_CONTEXT_INJECTION_OPTS,
     CONF_CONTENT_INJECTION_METHOD,
@@ -20,6 +21,9 @@ from custom_components.local_openai.const import (
     CONF_LLAMACPP_THINKING_MODE,
     CONF_LLAMACPP_THINKING_MODE_ALWAYS,
     CONF_MAX_MESSAGE_HISTORY,
+    CONF_PARALLEL_TOOL_CALLS,
+    CONF_PARALLEL_TOOL_CALLS_DISABLED,
+    CONF_PARALLEL_TOOL_CALLS_ENABLED,
     CONF_SERVER_HEADERS,
     CONF_SERVER_TYPE,
     CONF_VLLM_CONFIG,
@@ -321,7 +325,7 @@ async def test_migrate_v2_to_v3_max_message_history_zero(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated_subentry = entry.subentries["test_conversation_subentry_id"]
     assert CONF_MAX_MESSAGE_HISTORY not in updated_subentry.data
 
@@ -343,7 +347,7 @@ async def test_migrate_v2_to_v3_max_message_history_negative(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated_subentry = entry.subentries["test_conversation_subentry_id"]
     assert CONF_MAX_MESSAGE_HISTORY not in updated_subentry.data
 
@@ -365,7 +369,7 @@ async def test_migrate_v2_to_v3_max_message_history_string_zero(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated_subentry = entry.subentries["test_conversation_subentry_id"]
     assert CONF_MAX_MESSAGE_HISTORY not in updated_subentry.data
 
@@ -391,7 +395,7 @@ async def test_migrate_v2_to_v3_max_message_history_not_conversation(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     ai_task_subentry = entry.subentries["test_ai_task_subentry_id"]
     assert ai_task_subentry.data.get(CONF_MODEL) == "test-model"
 
@@ -413,7 +417,7 @@ async def test_migrate_v2_to_v3_no_migration_needed(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated_subentry = entry.subentries["test_conversation_subentry_id"]
     assert updated_subentry.data.get(CONF_MAX_MESSAGE_HISTORY) == 5
 
@@ -431,7 +435,7 @@ async def test_migrate_v2_to_v3_no_subentries(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
 
 
 async def test_migrate_v3_to_v4_vllm_budget_no_mode(
@@ -454,7 +458,7 @@ async def test_migrate_v3_to_v4_vllm_budget_no_mode(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated_subentry = entry.subentries["test_conversation_subentry_id"]
     assert (
         updated_subentry.data[CONF_VLLM_CONFIG][CONF_VLLM_THINKING_TOKEN_BUDGET] == 2048
@@ -482,7 +486,7 @@ async def test_migrate_v3_to_v4_vllm_budget_zero_no_mode(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated_subentry = entry.subentries["test_conversation_subentry_id"]
     assert CONF_VLLM_THINKING_MODE not in updated_subentry.data[CONF_VLLM_CONFIG]
 
@@ -504,7 +508,7 @@ async def test_migrate_v3_to_v4_vllm_no_budget(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated_subentry = entry.subentries["test_conversation_subentry_id"]
     assert CONF_VLLM_THINKING_MODE not in updated_subentry.data[CONF_VLLM_CONFIG]
 
@@ -533,7 +537,7 @@ async def test_migrate_v3_to_v4_ai_task_subentry(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated_subentry = entry.subentries["test_ai_task_subentry_id"]
     assert (
         updated_subentry.data[CONF_DEEPSEEK_CONFIG][CONF_DEEPSEEK_THINKING_MODE]
@@ -687,7 +691,7 @@ async def test_migrate_v4_to_v5_context_injection_opts(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated = entry.subentries["test_conversation_subentry_id"]
     assert (
         updated.data[CONF_CONTEXT_INJECTION_OPTS][CONF_CONTENT_INJECTION_METHOD]
@@ -721,7 +725,139 @@ async def test_migrate_v4_to_v5_non_conversation_subentry_not_touched(
     result = await async_migrate_entry(hass, entry)
 
     assert result is True
-    assert entry.version == 5
+    assert entry.version == 6
     updated = entry.subentries["test_ai_task_subentry_id"]
     assert updated.data[CONF_CONTENT_INJECTION_METHOD] == "Tool Result"
     assert CONF_CONTEXT_INJECTION_OPTS not in updated.data
+
+
+async def test_migrate_v5_to_v6_conversation_true(hass: HomeAssistant) -> None:
+    """Test migration: conversation parallel_tool_calls=True → 'enabled'."""
+    entry = _make_entry(
+        {CONF_MODEL: "test-model", CONF_BASE_URL: "http://test:8080/v1"},
+        version=5,
+    )
+    subentry = _make_conversation_subentry(
+        {CONF_MODEL: "test-model", CONF_PARALLEL_TOOL_CALLS: True},
+    )
+    _set_subentries(entry, {"test_conversation_subentry_id": subentry})
+    hass.config_entries._entries[entry.entry_id] = entry
+
+    result = await async_migrate_entry(hass, entry)
+
+    assert result is True
+    assert entry.version == 6
+    updated = entry.subentries["test_conversation_subentry_id"]
+    assert updated.data[CONF_PARALLEL_TOOL_CALLS] == CONF_PARALLEL_TOOL_CALLS_ENABLED
+
+
+async def test_migrate_v5_to_v6_conversation_false(hass: HomeAssistant) -> None:
+    """Test migration: conversation parallel_tool_calls=False → 'disabled'."""
+    entry = _make_entry(
+        {CONF_MODEL: "test-model", CONF_BASE_URL: "http://test:8080/v1"},
+        version=5,
+    )
+    subentry = _make_conversation_subentry(
+        {CONF_MODEL: "test-model", CONF_PARALLEL_TOOL_CALLS: False},
+    )
+    _set_subentries(entry, {"test_conversation_subentry_id": subentry})
+    hass.config_entries._entries[entry.entry_id] = entry
+
+    result = await async_migrate_entry(hass, entry)
+
+    assert result is True
+    assert entry.version == 6
+    updated = entry.subentries["test_conversation_subentry_id"]
+    assert updated.data[CONF_PARALLEL_TOOL_CALLS] == CONF_PARALLEL_TOOL_CALLS_DISABLED
+
+
+async def test_migrate_v5_to_v6_ai_task_nested(hass: HomeAssistant) -> None:
+    """Test migration: ai_task_data nested tooling parallel_tool_calls bool."""
+    entry = _make_entry(
+        {CONF_MODEL: "test-model", CONF_BASE_URL: "http://test:8080/v1"},
+        version=5,
+    )
+    subentry = _make_ai_task_subentry(
+        {
+            CONF_MODEL: "test-model",
+            CONF_AI_TASK_TOOLS_SECTION: {CONF_PARALLEL_TOOL_CALLS: False},
+        },
+    )
+    _set_subentries(entry, {"test_ai_task_subentry_id": subentry})
+    hass.config_entries._entries[entry.entry_id] = entry
+
+    result = await async_migrate_entry(hass, entry)
+
+    assert result is True
+    assert entry.version == 6
+    updated = entry.subentries["test_ai_task_subentry_id"]
+    assert (
+        updated.data[CONF_AI_TASK_TOOLS_SECTION][CONF_PARALLEL_TOOL_CALLS]
+        == CONF_PARALLEL_TOOL_CALLS_DISABLED
+    )
+
+
+async def test_migrate_v5_to_v6_already_string_untouched(hass: HomeAssistant) -> None:
+    """Test migration: already-string values are left untouched (idempotent)."""
+    entry = _make_entry(
+        {CONF_MODEL: "test-model", CONF_BASE_URL: "http://test:8080/v1"},
+        version=5,
+    )
+    subentry = _make_conversation_subentry(
+        {CONF_MODEL: "test-model", CONF_PARALLEL_TOOL_CALLS: "disabled"},
+    )
+    _set_subentries(entry, {"test_conversation_subentry_id": subentry})
+    hass.config_entries._entries[entry.entry_id] = entry
+
+    result = await async_migrate_entry(hass, entry)
+
+    assert result is True
+    assert entry.version == 6
+    updated = entry.subentries["test_conversation_subentry_id"]
+    assert updated.data[CONF_PARALLEL_TOOL_CALLS] == "disabled"
+
+
+async def test_migrate_v5_to_v6_absent_untouched(hass: HomeAssistant) -> None:
+    """Test migration: missing parallel_tool_calls stays absent."""
+    entry = _make_entry(
+        {CONF_MODEL: "test-model", CONF_BASE_URL: "http://test:8080/v1"},
+        version=5,
+    )
+    subentry = _make_conversation_subentry({CONF_MODEL: "test-model"})
+    _set_subentries(entry, {"test_conversation_subentry_id": subentry})
+    hass.config_entries._entries[entry.entry_id] = entry
+
+    result = await async_migrate_entry(hass, entry)
+
+    assert result is True
+    assert entry.version == 6
+    updated = entry.subentries["test_conversation_subentry_id"]
+    assert CONF_PARALLEL_TOOL_CALLS not in updated.data
+
+
+async def test_migrate_v5_to_v6_other_subentry_type_untouched(
+    hass: HomeAssistant,
+) -> None:
+    """Test migration: ai_task_evaluate subentries are not modified."""
+    entry = _make_entry(
+        {CONF_MODEL: "test-model", CONF_BASE_URL: "http://test:8080/v1"},
+        version=5,
+    )
+    subentry = ConfigSubentry(
+        subentry_id="test_ai_task_evaluate_subentry_id",
+        subentry_type="ai_task_evaluate",
+        title="AI Task Evaluate",
+        data=MappingProxyType(
+            {CONF_MODEL: "test-model", CONF_PARALLEL_TOOL_CALLS: True}
+        ),
+        unique_id=None,
+    )
+    _set_subentries(entry, {"test_ai_task_evaluate_subentry_id": subentry})
+    hass.config_entries._entries[entry.entry_id] = entry
+
+    result = await async_migrate_entry(hass, entry)
+
+    assert result is True
+    assert entry.version == 6
+    updated = entry.subentries["test_ai_task_evaluate_subentry_id"]
+    assert updated.data[CONF_PARALLEL_TOOL_CALLS] is True
