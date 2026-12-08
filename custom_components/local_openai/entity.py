@@ -209,6 +209,78 @@ def _format_tool(
     return ChatCompletionFunctionToolParam(type="function", function=tool_spec)
 
 
+def _intent_call_names(chat_log: conversation.ChatLog) -> dict[str, str]:
+    """
+    Return the offered tool name for each intent Home Assistant handled itself.
+
+    With "Prefer handling commands locally", the default agent records the intents it
+    handles as external tool calls named after the bare intent type (HassStartTimer),
+    while the LLM is offered that intent as a tool with a namespaced name
+    (intent__HassStartTimer). On a later turn the model can copy the undeclared name
+    from the history. Servers that check tool names then reject the call or return it
+    as text (e.g. Groq: "attempted to call tool ... which was not in request.tools"),
+    and others pass it on to Home Assistant, which answers "Tool not found". Sending
+    those calls under the name of the tool that offers the intent keeps the history
+    consistent with the tools. The chat log itself is left as it is.
+
+    The names come from chat_log.llm_api.tools. The request may leave a tool out
+    (_maybe_inject_context drops llm__GetDateTime), which is safe while only non-intent
+    tools are dropped; a filter that drops an intent tool must also apply here.
+
+    Returns a mapping of tool call id to the name to send.
+    """
+    if chat_log.llm_api is None:
+        return {}
+    declared: set[str] = set()
+    offered: dict[str, str] = {}
+    for tool in sorted(chat_log.llm_api.tools, key=lambda tool: tool.name):
+        declared.add(tool.name)
+        inner = tool
+        while isinstance(inner, llm.NamespacedTool):
+            inner = inner.tool
+        if isinstance(inner, llm.IntentTool):
+            offered.setdefault(inner.intent_type, tool.name)
+    if not offered:
+        return {}
+
+    intent_results = {
+        content.tool_call_id
+        for content in chat_log.content
+        if isinstance(content, conversation.ToolResultContent)
+        and isinstance(content.result.data, llm.IntentResponseDict)
+    }
+    names: dict[str, str] = {}
+    for content in chat_log.content:
+        if not isinstance(content, conversation.AssistantContent):
+            continue
+        for tool_call in content.tool_calls or ():
+            if (
+                tool_call.external
+                and tool_call.id in intent_results
+                and tool_call.tool_name not in declared
+                and (name := offered.get(tool_call.tool_name)) is not None
+            ):
+                names[tool_call.id] = name
+    return names
+
+
+def _rename_tool_calls(
+    messages: list[ChatCompletionMessageParam], names: dict[str, str]
+) -> list[ChatCompletionMessageParam]:
+    """Rename assistant tool calls in converted messages, by tool call id."""
+    if not names:
+        return messages
+    for message in messages:
+        if message["role"] != "assistant":
+            continue
+        for tool_call in message.get("tool_calls") or ():
+            if (name := names.get(tool_call["id"])) is not None and (
+                function := tool_call.get("function")
+            ) is not None:
+                function["name"] = name
+    return messages
+
+
 def b64_file(file_path: Path) -> str:
     """Retrieve the base64 encoded file contents."""
     return base64.b64encode(file_path.read_bytes()).decode("utf-8")
@@ -608,6 +680,7 @@ class LocalAiEntity(Entity):
 
             if inject_content:
                 messages = self._inject_content(method, inject_content, messages)
+                # _intent_call_names() maps to the full tool list: keep intent tools.
                 if tools:
                     tools = [
                         tool
@@ -905,17 +978,18 @@ class LocalAiEntity(Entity):
                 for tool in sorted(chat_log.llm_api.tools, key=lambda tool: tool.name)
             ]
 
-        messages = self._trim_history(
-            [
-                m
-                for content in chat_log.content
-                if (
-                    m := await self._convert_content_to_chat_message(
-                        content, chat_log.conversation_id
-                    )
+        messages = [
+            m
+            for content in chat_log.content
+            if (
+                m := await self._convert_content_to_chat_message(
+                    content, chat_log.conversation_id
                 )
-            ],
-            max_message_history,
+            )
+        ]
+        intent_call_names = _intent_call_names(chat_log)
+        messages = self._trim_history(
+            _rename_tool_calls(messages, intent_call_names), max_message_history
         )
 
         context_opts = options.get(CONF_CONTEXT_INJECTION_OPTS, {})
