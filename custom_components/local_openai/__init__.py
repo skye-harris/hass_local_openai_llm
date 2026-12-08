@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    CONF_AI_TASK_TOOLS_SECTION,
     CONF_BASE_URL,
     CONF_CHAT_TEMPLATE_KWARGS,
     CONF_CHAT_TEMPLATE_OPTS,
@@ -37,6 +38,9 @@ from .const import (
     CONF_LLAMACPP_THINKING_MODE,
     CONF_LLAMACPP_THINKING_MODE_ALWAYS,
     CONF_MAX_MESSAGE_HISTORY,
+    CONF_PARALLEL_TOOL_CALLS,
+    CONF_PARALLEL_TOOL_CALLS_DISABLED,
+    CONF_PARALLEL_TOOL_CALLS_ENABLED,
     CONF_SERVER_HEADERS,
     CONF_SERVER_TYPE,
     CONF_VLLM_CONFIG,
@@ -74,7 +78,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.version == 4:
         await _migrate_v4_to_v5(hass, entry)
 
-    LOGGER.debug(MIGRATION_SUCCESS_VERSION, 5)
+    if entry.version == 5:
+        await _migrate_v5_to_v6(hass, entry)
+
+    LOGGER.debug(MIGRATION_SUCCESS_VERSION, 6)
     return True
 
 
@@ -205,6 +212,44 @@ async def _migrate_v4_to_v5(
             hass.config_entries.async_update_subentry(entry, subentry, data=data)
 
     hass.config_entries.async_update_entry(entry, version=5, minor_version=0)
+
+
+async def _migrate_v5_to_v6(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+) -> None:
+    """Migrate v5: parallel_tool_calls bool → 'enabled'/'disabled' strings."""
+    for subentry in entry.subentries.values():
+        data = dict(subentry.data)
+        migrated = False
+
+        if subentry.subentry_type == "conversation":
+            value = data.get(CONF_PARALLEL_TOOL_CALLS)
+            if isinstance(value, bool):
+                data[CONF_PARALLEL_TOOL_CALLS] = (
+                    CONF_PARALLEL_TOOL_CALLS_ENABLED
+                    if value
+                    else CONF_PARALLEL_TOOL_CALLS_DISABLED
+                )
+                migrated = True
+        elif subentry.subentry_type == "ai_task_data":
+            tooling = data.get(CONF_AI_TASK_TOOLS_SECTION)
+            if isinstance(tooling, dict):
+                value = tooling.get(CONF_PARALLEL_TOOL_CALLS)
+                if isinstance(value, bool):
+                    new_tooling = dict(tooling)
+                    new_tooling[CONF_PARALLEL_TOOL_CALLS] = (
+                        CONF_PARALLEL_TOOL_CALLS_ENABLED
+                        if value
+                        else CONF_PARALLEL_TOOL_CALLS_DISABLED
+                    )
+                    data[CONF_AI_TASK_TOOLS_SECTION] = new_tooling
+                    migrated = True
+
+        if migrated:
+            hass.config_entries.async_update_subentry(entry, subentry, data=data)
+
+    hass.config_entries.async_update_entry(entry, version=6, minor_version=0)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: LocalAiConfigEntry) -> bool:

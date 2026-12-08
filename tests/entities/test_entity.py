@@ -19,6 +19,7 @@ from custom_components.local_openai.entity import (
     MAX_TOOL_ITERATIONS,
     AgentContext,
     _format_structured_output,
+    resolve_parallel_tool_calls,
 )
 from homeassistant.components import conversation
 from homeassistant.core import HomeAssistant
@@ -1747,3 +1748,89 @@ class TestEmptyResponseAfterToolResults:
         )
         assert calls() == 5
         assert chat_log.content[-1].content == "All done."
+
+
+class TestResolveParallelToolCalls:
+    """Tests for resolve_parallel_tool_calls."""
+
+    def test_enabled_string_is_true(self) -> None:
+        """The 'enabled' selection resolves to True."""
+        assert resolve_parallel_tool_calls("enabled") is True
+
+    def test_disabled_string_is_false(self) -> None:
+        """The 'disabled' selection resolves to False."""
+        assert resolve_parallel_tool_calls("disabled") is False
+
+    def test_unset_omits_value(self) -> None:
+        """An unset value resolves to None so nothing is sent."""
+        assert resolve_parallel_tool_calls(None) is None
+
+    def test_unknown_value_omits(self) -> None:
+        """An unrecognized value resolves to None so nothing is sent."""
+        assert resolve_parallel_tool_calls("nonsense") is None
+
+
+class TestParallelToolCallsOptIn:
+    """parallel_tool_calls is omitted when unset and sent when explicitly set."""
+
+    @staticmethod
+    def _make_chat_log() -> MagicMock:
+        chat_log = MagicMock(spec=conversation.ChatLog)
+        chat_log.content = []
+        chat_log.llm_api = None
+        chat_log.conversation_id = "conv-1"
+        return chat_log
+
+    async def test_omitted_when_unset(
+        self,
+        mock_conversation_entity: conversation.ConversationAgent,
+    ) -> None:
+        """Unset (None) means the value is not sent at all."""
+        entity = mock_conversation_entity
+        captured: dict = {}
+
+        async def fake_loop(client, model_args, *args, **kwargs):
+            captured.update(model_args)
+
+        with patch.object(entity, "_run_agent_loop", side_effect=fake_loop):
+            await entity._async_handle_chat_log(
+                self._make_chat_log(), parallel_tool_calls=None
+            )
+
+        assert "parallel_tool_calls" not in captured
+
+    async def test_sent_when_enabled(
+        self,
+        mock_conversation_entity: conversation.ConversationAgent,
+    ) -> None:
+        """An explicit True (enabled) is sent."""
+        entity = mock_conversation_entity
+        captured: dict = {}
+
+        async def fake_loop(client, model_args, *args, **kwargs):
+            captured.update(model_args)
+
+        with patch.object(entity, "_run_agent_loop", side_effect=fake_loop):
+            await entity._async_handle_chat_log(
+                self._make_chat_log(), parallel_tool_calls=True
+            )
+
+        assert captured["parallel_tool_calls"] is True
+
+    async def test_sent_when_disabled(
+        self,
+        mock_conversation_entity: conversation.ConversationAgent,
+    ) -> None:
+        """An explicit False (disabled) is sent."""
+        entity = mock_conversation_entity
+        captured: dict = {}
+
+        async def fake_loop(client, model_args, *args, **kwargs):
+            captured.update(model_args)
+
+        with patch.object(entity, "_run_agent_loop", side_effect=fake_loop):
+            await entity._async_handle_chat_log(
+                self._make_chat_log(), parallel_tool_calls=False
+            )
+
+        assert captured["parallel_tool_calls"] is False

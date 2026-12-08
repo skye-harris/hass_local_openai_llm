@@ -21,7 +21,7 @@ from .const import (
     SERVER_TYPE_LOCALAI,
     SERVER_TYPE_VLLM,
 )
-from .entity import LocalAiEntity
+from .entity import LocalAiEntity, resolve_parallel_tool_calls
 from .tools.api import InternalToolApi
 from .tools.stop_talking import StopTalkingTool
 
@@ -104,7 +104,9 @@ class LocalAiConversationEntity(LocalAiEntity, conversation.ConversationEntity):
         """Process the user input and call the API."""
         options = self.subentry.data
         system_prompt = options.get(CONF_PROMPT)
-        parallel_tool_calls = options.get(CONF_PARALLEL_TOOL_CALLS, True)
+        parallel_tool_calls = resolve_parallel_tool_calls(
+            options.get(CONF_PARALLEL_TOOL_CALLS)
+        )
         always_continue_conversation = options.get(
             CONF_ALWAYS_CONTINUE_CONVERSATION, CONF_ALWAYS_CONTINUE_CONVERSATION_DEFAULT
         )

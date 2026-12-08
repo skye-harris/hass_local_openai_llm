@@ -34,7 +34,7 @@ from .const import (
     SERVER_TYPE_LOCALAI,
     SERVER_TYPE_VLLM,
 )
-from .entity import AgentContext, LocalAiEntity
+from .entity import AgentContext, LocalAiEntity, resolve_parallel_tool_calls
 from .evaluation import (
     SYSTEMONE_PATH,
     build_systemone_request,
@@ -138,7 +138,9 @@ class LocalAITaskEntity(
 
         tools_opts = options.get(CONF_AI_TASK_TOOLS_SECTION, {})
         llm_apis = tools_opts.get(CONF_LLM_HASS_API, [])
-        parallel_tool_calls = tools_opts.get(CONF_PARALLEL_TOOL_CALLS, False)
+        parallel_tool_calls = resolve_parallel_tool_calls(
+            tools_opts.get(CONF_PARALLEL_TOOL_CALLS)
+        )
 
         # Inject LLM APIs into AI Data flow
         if llm_apis:
