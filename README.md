@@ -2,6 +2,7 @@
 
 **Allows use of generic OpenAI-compatible LLM services, such as (but not limited to):**
 
+- Atlara
 - Atlas Cloud
 - DeepSeek
 - Google (Gemini)
