@@ -603,7 +603,7 @@ class LocalAiSubentryFlowHandler(ConfigSubentryFlow):
         """Get available LLM APIs as select options."""
         return [
             SelectOptionDict(
-                label=api.name,
+                label=f"{api.name} (Admin)" if api.requires_admin else api.name,
                 value=api.id,
             )
             for api in llm.async_get_apis(self.hass)

@@ -436,3 +436,33 @@ class TestConversationSchemaTemperature:
         assert isinstance(marker, vol.Optional)
         # Optional with no forced default → unset stays unset.
         assert marker.default is vol.UNDEFINED
+
+
+class TestGetLlmApisLabels:
+    """Tests for get_llm_apis label formatting."""
+
+    def test_admin_api_label_gets_admin_suffix(self) -> None:
+        """Admin-only APIs show (ADMIN) in the label, values stay unchanged."""
+        handler = ConversationFlowHandler()
+        handler.hass = MagicMock()
+
+        admin_api = MagicMock()
+        admin_api.id = "homeassistant"
+        admin_api.name = "Home Assistant"
+        admin_api.requires_admin = True
+
+        normal_api = MagicMock()
+        normal_api.id = "assist"
+        normal_api.name = "Assist"
+        normal_api.requires_admin = False
+
+        with patch(
+            "homeassistant.helpers.llm.async_get_apis",
+            return_value=[admin_api, normal_api],
+        ):
+            options = handler.get_llm_apis()
+
+        assert options == [
+            {"label": "Home Assistant (Admin)", "value": "homeassistant"},
+            {"label": "Assist", "value": "assist"},
+        ]

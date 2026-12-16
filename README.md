@@ -20,7 +20,10 @@
 - vLLM
 
 > [!NOTE]
-> Atlara, Atlas Cloud, OpenLLM, Requesty and UberLLM were added to this list by their own providers. These have been verified by their developer/agent at the API level only and have not been explicitly tested with this integration.
+> Atlara, Atlas Cloud, OpenLLM, Requesty and UberLLM were added to this list by their own providers. These have been
+> verified by their developer/agent at the API level only and have not been explicitly tested with this integration.
+
+---
 
 **This integration has been forked from Home Assistants OpenRouter integration, with the following changes:**
 
@@ -41,24 +44,22 @@
 - Added image generation support for AI Task entities
 - Added tools support for Generate Data actions for AI Task entities
 - Added decision model support for AI Task evaluate actions
-- Emits a `local_openai_llm_generation_complete` event for all LLM completion requests, with usage/timings data if available
+- Emits a `local_openai_llm_generation_complete` event for all LLM completion requests, with usage/timings data if
+  available
 
 ---
 
 ## Installation
 
-### Install via HACS (recommended)
+### Install via HomeAssistant Marketplace (recommended)
 
-Have [HACS](https://hacs.xyz/) installed, this will allow you to update easily.
-
-Adding Tools for Assist to HACS can be using this button:  
 [![image](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=skye-harris&repository=hass_local_openai_llm&category=integration)
 
 <br>
 
 > [!NOTE]
 > If the button above doesn't work, add `https://github.com/skye-harris/hass_local_openai_llm` as a custom repository of
-type Integration in HACS.
+> type Integration in the Marketplace.
 
 * Click install on the `Local OpenAI LLM` integration.
 * Restart Home Assistant.
@@ -101,6 +102,9 @@ After installation, configure the integration through Home Assistant's UI:
 - Parallel tool calling requires support from both your model and inference server.
     - In some cases, control of this is handled by the server directly, in which case toggling this will not have any
       result.
+- Tool APIs that are tagged `Admin` can only be used with an admin user context:
+    - Only include these for Agents that are used from a device that is actively signed-in as an administrator user, eg the companion app on a mobile device.
+    - These APIs cannot be used on agents accessed from voice satellites or other devices that are not logged-in as an administrative user.
 - Chat Template Arguments allow you to provide custom arguments to your model
     - Arguments are supplied as key/value pairs and provided to the `chat_template_kwargs` request parameter
     - Values support Jinja2 templates, in order to provide non-string and more complex data structures
@@ -119,8 +123,10 @@ After installation, configure the integration through Home Assistant's UI:
   order to naturally continue the conversation
     - If the user speaks, the assistant continues the conversation naturally
     - If the user stays silent, the assistant stops following up after a timeout
-    - If the user says a stop keyword (e.g. "STOP") while the agent is actively speaking, the follow-up is canceled immediately (default HomeAssistant behaviour)
-    - The agent is provided a `stop talking` tool to end the conversation via natural language request to the agent itself (while the assist satellite is listening, not speaking)
+    - If the user says a stop keyword (e.g. "STOP") while the agent is actively speaking, the follow-up is canceled
+      immediately (default HomeAssistant behaviour)
+    - The agent is provided a `stop talking` tool to end the conversation via natural language request to the agent
+      itself (while the assist satellite is listening, not speaking)
     - When disabled (default), only assistant responses ending in a question will pass the active voice turn back to the
       user
 
@@ -130,8 +136,11 @@ After installation, configure the integration through Home Assistant's UI:
 
 **Custom HTTP Headers**
 
-Add custom HTTP headers as key-value pairs to all LLM API requests. Useful for passing custom metadata or provider-specific headers:
-- Values support Jinja2 templates and have access to all default Home Assistant template variables and functions (e.g. entity `states`).
+Add custom HTTP headers as key-value pairs to all LLM API requests. Useful for passing custom metadata or
+provider-specific headers:
+
+- Values support Jinja2 templates and have access to all default Home Assistant template variables and functions (e.g.
+  entity `states`).
 - The current Conversation ID is available in the `conversation_id` variable.
 - All header values are coerced to strings after rendering.
 
@@ -155,7 +164,7 @@ Controls when reasoning is enabled. Leave the option unset to disable thinking.
 
 - **Always on** — thinking remains enabled for every iteration.
 - **First loop iteration only** — thinking is disabled on iterations after the first (e.g., during tool-call rounds).
-  
+
 ---
 
 ### llama.cpp Configuration
@@ -195,9 +204,11 @@ When enabled, the integration prioritizes using models already resident in memor
 It follows these rules:
 
 - **Primary:** Uses the configured model if it is currently loaded.
-- **Fallback:** If the configured model is not loaded, it selects the first loaded model that supports the required modality (e.g., image inputs). If no compatible loaded models exist, it defaults back to the configured model.
+- **Fallback:** If the configured model is not loaded, it selects the first loaded model that supports the required
+  modality (e.g., image inputs). If no compatible loaded models exist, it defaults back to the configured model.
 
-This is ideal for users with diverse model setups who want to route tasks to whatever is currently available in memory rather than waiting for a specific model to load.
+This is ideal for users with diverse model setups who want to route tasks to whatever is currently available in memory
+rather than waiting for a specific model to load.
 
 #### Sampling Parameters
 
@@ -273,7 +284,8 @@ configured on the vLLM server rather than per request:
 
 This integration supports injecting dynamic content into the active Conversation Agent prompt when making a request.
 The injected content is rendered from a Jinja2 template and inserted before the current user message.
-Usage of this feature is intended to contain the date/time per the default template, and removes Assists `GetDateTime` tool from the tools provide to the LLM.
+Usage of this feature is intended to contain the date/time per the default template, and removes Assists `GetDateTime`
+tool from the tools provide to the LLM.
 
 ### Configuration
 
@@ -286,7 +298,8 @@ current date and time, but you can customize it to include any dynamic content.
 
 The content is inserted as an additional `System` message to the model, before the current user message.
 
-As long as the model does not reject it, this is the recommended method to use. Not all model chat templates will render these out, but support is becoming more widespread.
+As long as the model does not reject it, this is the recommended method to use. Not all model chat templates will render
+these out, but support is becoming more widespread.
 
 #### <u>Tool Result</u>:
 
@@ -312,7 +325,8 @@ disable this again.
 
 ### Available Template Variables
 
-The template is rendered with access to the standard HomeAssistant template environment, with the following additional variables exposed:
+The template is rendered with access to the standard HomeAssistant template environment, with the following additional
+variables exposed:
 
 - `device` — The `DeviceEntry` object for the requesting device, or `None`
 - `area` — The `AreaEntry` object for the device's area, or `None`
@@ -452,7 +466,9 @@ These tools exist as a separate integration for compatibility across the wider H
 
 ## Not sure where to begin?
 
-Check out [this excellent guide](https://community.home-assistant.io/t/my-journey-to-a-reliable-and-enjoyable-locally-hosted-voice-assistant/944860) from contributor [@NickM-27](https://github.com/NickM-27) on the Home Assistant Community forum.
+Check
+out [this excellent guide](https://community.home-assistant.io/t/my-journey-to-a-reliable-and-enjoyable-locally-hosted-voice-assistant/944860)
+from contributor [@NickM-27](https://github.com/NickM-27) on the Home Assistant Community forum.
 
 ---
 
