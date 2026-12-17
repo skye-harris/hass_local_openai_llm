@@ -9,6 +9,7 @@ from homeassistant.components.conversation import DOMAIN as CONVERSATION_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.util.ssl import SSL_ALPN_HTTP11_HTTP2
@@ -19,7 +20,10 @@ if TYPE_CHECKING:
     from homeassistant.helpers.entity import Entity
     from homeassistant.helpers.typing import ConfigType
 
+from .benchmark import async_register_views as async_register_benchmark_views
+from .benchmark import async_remove_satellites as async_remove_benchmark_satellites
 from .const import (
+    CONF_AI_TASK_TOOLS_SECTION,
     CONF_BASE_URL,
     CONF_CHAT_TEMPLATE_KWARGS,
     CONF_CHAT_TEMPLATE_OPTS,
@@ -37,6 +41,9 @@ from .const import (
     CONF_LLAMACPP_THINKING_MODE,
     CONF_LLAMACPP_THINKING_MODE_ALWAYS,
     CONF_MAX_MESSAGE_HISTORY,
+    CONF_PARALLEL_TOOL_CALLS,
+    CONF_PARALLEL_TOOL_CALLS_DISABLED,
+    CONF_PARALLEL_TOOL_CALLS_ENABLED,
     CONF_SERVER_HEADERS,
     CONF_SERVER_TYPE,
     CONF_VLLM_CONFIG,
@@ -50,6 +57,8 @@ from .const import (
 )
 
 PLATFORMS = [Platform.AI_TASK, Platform.CONVERSATION]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type LocalAiConfigEntry = ConfigEntry[AsyncOpenAI]
 
@@ -74,7 +83,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.version == 4:
         await _migrate_v4_to_v5(hass, entry)
 
-    LOGGER.debug(MIGRATION_SUCCESS_VERSION, 5)
+    if entry.version == 5:
+        await _migrate_v5_to_v6(hass, entry)
+
+    LOGGER.debug(MIGRATION_SUCCESS_VERSION, 6)
     return True
 
 
@@ -207,8 +219,49 @@ async def _migrate_v4_to_v5(
     hass.config_entries.async_update_entry(entry, version=5, minor_version=0)
 
 
+async def _migrate_v5_to_v6(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+) -> None:
+    """Migrate v5: parallel_tool_calls bool → 'enabled'/'disabled' strings."""
+    for subentry in entry.subentries.values():
+        data = dict(subentry.data)
+        migrated = False
+
+        if subentry.subentry_type == "conversation":
+            value = data.get(CONF_PARALLEL_TOOL_CALLS)
+            if isinstance(value, bool):
+                data[CONF_PARALLEL_TOOL_CALLS] = (
+                    CONF_PARALLEL_TOOL_CALLS_ENABLED
+                    if value
+                    else CONF_PARALLEL_TOOL_CALLS_DISABLED
+                )
+                migrated = True
+        elif subentry.subentry_type == "ai_task_data":
+            tooling = data.get(CONF_AI_TASK_TOOLS_SECTION)
+            if isinstance(tooling, dict):
+                value = tooling.get(CONF_PARALLEL_TOOL_CALLS)
+                if isinstance(value, bool):
+                    new_tooling = dict(tooling)
+                    new_tooling[CONF_PARALLEL_TOOL_CALLS] = (
+                        CONF_PARALLEL_TOOL_CALLS_ENABLED
+                        if value
+                        else CONF_PARALLEL_TOOL_CALLS_DISABLED
+                    )
+                    data[CONF_AI_TASK_TOOLS_SECTION] = new_tooling
+                    migrated = True
+
+        if migrated:
+            hass.config_entries.async_update_subentry(entry, subentry, data=data)
+
+    hass.config_entries.async_update_entry(entry, version=6, minor_version=0)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: LocalAiConfigEntry) -> bool:
     """Set up Local OpenAI LLM from a config entry."""
+    # Benchmark satellites only exist during a request, remove any left by a shutdown
+    async_remove_benchmark_satellites(hass, entry.entry_id)
+
     custom_headers_section = entry.data.get(CONF_CUSTOM_HEADERS, {}) or {}
     custom_headers_list = custom_headers_section.get(CONF_SERVER_HEADERS, []) or []
     custom_headers = {
@@ -262,6 +315,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: LocalAiConfigEntry) -> 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up is called when Home Assistant is loading our component."""
+    async_register_benchmark_views(hass)
     service.async_register_platform_entity_service(
         hass=hass,
         service_domain=DOMAIN,

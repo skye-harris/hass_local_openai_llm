@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import demoji
 import openai
 from homeassistant.components import conversation
+from homeassistant.components.intent import async_device_supports_timers
 from homeassistant.const import CONF_MODEL
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
@@ -40,11 +41,13 @@ try:
 except ImportError:
     from voluptuous_openapi import convert
 
+from .benchmark import async_record_iteration as async_record_benchmark_iteration
 from .const import (
     CONF_CHAT_TEMPLATE_KWARGS,
     CONF_CHAT_TEMPLATE_OPTS,
     CONF_CONTENT_INJECTION_METHOD,
     CONF_CONTENT_INJECTION_METHOD_ASSISTANT,
+    CONF_CONTENT_INJECTION_METHOD_SYSTEM,
     CONF_CONTENT_INJECTION_METHOD_TOOL,
     CONF_CONTENT_INJECTION_METHOD_USER,
     CONF_CONTEXT_INJECTION_OPTS,
@@ -52,6 +55,8 @@ from .const import (
     CONF_CONTEXT_INJECTION_TEMPLATE_DEFAULT,
     CONF_CUSTOM_HEADERS,
     CONF_MAX_MESSAGE_HISTORY,
+    CONF_PARALLEL_TOOL_CALLS_DISABLED,
+    CONF_PARALLEL_TOOL_CALLS_ENABLED,
     CONF_PASS_SESSION_ID,
     CONF_REQUEST_BODY_OPTS,
     CONF_REQUEST_BODY_PARAMETERS,
@@ -102,6 +107,8 @@ class GenerationMetadata:
     timings: dict | None = None
     usage: dict | None = None
     finish_reason: str | None = None
+    # True once the generation produced visible text or a tool call
+    emitted_output: bool = False
 
 
 @dataclass
@@ -203,13 +210,110 @@ def _format_tool(
     return ChatCompletionFunctionToolParam(type="function", function=tool_spec)
 
 
+def _intent_call_names(chat_log: conversation.ChatLog) -> dict[str, str]:
+    """
+    Return the offered tool name for each intent Home Assistant handled itself.
+
+    With "Prefer handling commands locally", the default agent records the intents it
+    handles as external tool calls named after the bare intent type (HassStartTimer),
+    while the LLM is offered that intent as a tool with a namespaced name
+    (intent__HassStartTimer). On a later turn the model can copy the undeclared name
+    from the history. Servers that check tool names then reject the call or return it
+    as text (e.g. Groq: "attempted to call tool ... which was not in request.tools"),
+    and others pass it on to Home Assistant, which answers "Tool not found". Sending
+    those calls under the name of the tool that offers the intent keeps the history
+    consistent with the tools. The chat log itself is left as it is.
+
+    The names come from chat_log.llm_api.tools. The request may leave a tool out
+    (_maybe_inject_context drops llm__GetDateTime), which is safe while only non-intent
+    tools are dropped; a filter that drops an intent tool must also apply here.
+
+    Returns a mapping of tool call id to the name to send.
+    """
+    if chat_log.llm_api is None:
+        return {}
+    declared: set[str] = set()
+    offered: dict[str, str] = {}
+    for tool in sorted(chat_log.llm_api.tools, key=lambda tool: tool.name):
+        declared.add(tool.name)
+        inner = tool
+        while isinstance(inner, llm.NamespacedTool):
+            inner = inner.tool
+        if isinstance(inner, llm.IntentTool):
+            offered.setdefault(inner.intent_type, tool.name)
+    if not offered:
+        return {}
+
+    intent_results = {
+        content.tool_call_id
+        for content in chat_log.content
+        if isinstance(content, conversation.ToolResultContent)
+        and isinstance(content.result.data, llm.IntentResponseDict)
+    }
+    names: dict[str, str] = {}
+    for content in chat_log.content:
+        if not isinstance(content, conversation.AssistantContent):
+            continue
+        for tool_call in content.tool_calls or ():
+            if (
+                tool_call.external
+                and tool_call.id in intent_results
+                and tool_call.tool_name not in declared
+                and (name := offered.get(tool_call.tool_name)) is not None
+            ):
+                names[tool_call.id] = name
+    return names
+
+
+def _rename_tool_calls(
+    messages: list[ChatCompletionMessageParam], names: dict[str, str]
+) -> list[ChatCompletionMessageParam]:
+    """Rename assistant tool calls in converted messages, by tool call id."""
+    if not names:
+        return messages
+    for message in messages:
+        if message["role"] != "assistant":
+            continue
+        for tool_call in message.get("tool_calls") or ():
+            if (name := names.get(tool_call["id"])) is not None and (
+                function := tool_call.get("function")
+            ) is not None:
+                function["name"] = name
+    return messages
+
+
 def b64_file(file_path: Path) -> str:
     """Retrieve the base64 encoded file contents."""
     return base64.b64encode(file_path.read_bytes()).decode("utf-8")
 
 
+def resolve_parallel_tool_calls(value: str | None) -> bool | None:
+    """
+    Resolve the stored parallel_tool_calls selection to a boolean.
+
+    "disabled" maps to False, "enabled" maps to True. Unset (None) — or any
+    unrecognized value — maps to None so nothing is sent to the API.
+    """
+    if value == CONF_PARALLEL_TOOL_CALLS_DISABLED:
+        return False
+    if value == CONF_PARALLEL_TOOL_CALLS_ENABLED:
+        return True
+    return None
+
+
 def _make_uuid(identifier: str) -> str:
     return str(uuid.uuid5(namespace=uuid.NAMESPACE_OID, name=identifier))
+
+
+def _usage_details_as_dict(details: Any) -> dict | None:
+    """Serialize an OpenAI usage-details model to a plain dict for event payloads."""
+    if details is None:
+        return None
+    if hasattr(details, "model_dump"):
+        return details.model_dump(exclude_none=True)
+    if isinstance(details, dict):
+        return dict(details)
+    return None
 
 
 class LocalAiEntity(Entity):
@@ -437,7 +541,16 @@ class LocalAiEntity(Entity):
             method,
             inject_content,
         )
-        if method == CONF_CONTENT_INJECTION_METHOD_TOOL:
+        if method == CONF_CONTENT_INJECTION_METHOD_SYSTEM:
+            inject_content = "\n\n".join(inject_content)
+            messages.insert(
+                -1,
+                ChatCompletionSystemMessageParam(
+                    role="system",
+                    content=inject_content,
+                ),
+            )
+        elif method == CONF_CONTENT_INJECTION_METHOD_TOOL:
             inject_content = "\n\n".join(inject_content)
             messages.insert(
                 -1,
@@ -497,6 +610,9 @@ class LocalAiEntity(Entity):
                 "device": device,
                 "area": area,
                 "floor": floor,
+                "supports_timers": bool(
+                    device_id and async_device_supports_timers(self.hass, device_id)
+                ),
             }
 
             context_opts = self.options.get(CONF_CONTEXT_INJECTION_OPTS, {})
@@ -565,6 +681,7 @@ class LocalAiEntity(Entity):
 
             if inject_content:
                 messages = self._inject_content(method, inject_content, messages)
+                # _intent_call_names() maps to the full tool list: keep intent tools.
                 if tools:
                     tools = [
                         tool
@@ -629,8 +746,8 @@ class LocalAiEntity(Entity):
         self,
         stream: AsyncStream[ChatCompletionChunk],
         strip_emojis: bool,
+        meta: GenerationMetadata,
         conversation_id: str | None = None,
-        meta: GenerationMetadata | None = None,
     ) -> AsyncGenerator[conversation.AssistantContentDeltaDict, None]:
         """Transform a streaming OpenAI response to ChatLog format."""
         new_msg = True
@@ -648,10 +765,7 @@ class LocalAiEntity(Entity):
 
             # The final include_usage chunk carries usage with an empty choices
             # list, so it must be captured before choice-less chunks are skipped.
-            if (
-                meta is not None
-                and (usage := getattr(event, "usage", None)) is not None
-            ):
+            if (usage := getattr(event, "usage", None)) is not None:
                 meta.usage = usage
 
             _LOGGER.debug(event)
@@ -662,7 +776,7 @@ class LocalAiEntity(Entity):
             choice = event.choices[0]
             delta = choice.delta
 
-            if not first_token_recorded and meta is not None and meta.request_start:
+            if not first_token_recorded and meta.request_start:
                 has_token = (
                     (delta.content is not None)
                     or (
@@ -749,6 +863,8 @@ class LocalAiEntity(Entity):
 
                 if seen_visible:
                     chunk["content"] = content
+                    if content:
+                        meta.emitted_output = True
 
             tool_error_deltas: list[dict] = []
             if choice.finish_reason:
@@ -756,7 +872,7 @@ class LocalAiEntity(Entity):
                 meta.finish_reason = choice.finish_reason
 
                 # Capture tool names before they're processed/cleared
-                if meta is not None and pending_tool_calls:
+                if pending_tool_calls:
                     meta.tool_names = [tc["name"] for tc in pending_tool_calls.values()]
 
                 if pending_tool_calls:
@@ -799,6 +915,7 @@ class LocalAiEntity(Entity):
 
                     _LOGGER.debug("Calling tools: %s", parsed_tool_calls)
                     chunk["tool_calls"] = parsed_tool_calls
+                    meta.emitted_output = True
                     pending_tool_calls.clear()
 
             if (
@@ -818,7 +935,7 @@ class LocalAiEntity(Entity):
         structure: vol.Schema | None = None,
         user_input: conversation.ConversationInput | None = None,
         *,
-        parallel_tool_calls: bool = False,
+        parallel_tool_calls: bool | None = None,
     ) -> None:
         """Generate an answer for the chat log."""
         options = self.options
@@ -829,12 +946,14 @@ class LocalAiEntity(Entity):
 
         model_args = {
             "model": await self._async_get_model(chat_log),
-            "parallel_tool_calls": parallel_tool_calls,
             "extra_headers": {
                 "HTTP-Referer": "https://github.com/skye-harris/hass_local_openai_llm",
                 "X-Title": "Home Assistant",
             },
         }
+        # Omit when unset; leave parallel_tool_calls to the provider default.
+        if parallel_tool_calls is not None:
+            model_args["parallel_tool_calls"] = parallel_tool_calls
 
         context = AgentContext(conversation_id=chat_log.conversation_id)
 
@@ -860,17 +979,18 @@ class LocalAiEntity(Entity):
                 for tool in sorted(chat_log.llm_api.tools, key=lambda tool: tool.name)
             ]
 
-        messages = self._trim_history(
-            [
-                m
-                for content in chat_log.content
-                if (
-                    m := await self._convert_content_to_chat_message(
-                        content, chat_log.conversation_id
-                    )
+        messages = [
+            m
+            for content in chat_log.content
+            if (
+                m := await self._convert_content_to_chat_message(
+                    content, chat_log.conversation_id
                 )
-            ],
-            max_message_history,
+            )
+        ]
+        intent_call_names = _intent_call_names(chat_log)
+        messages = self._trim_history(
+            _rename_tool_calls(messages, intent_call_names), max_message_history
         )
 
         context_opts = options.get(CONF_CONTEXT_INJECTION_OPTS, {})
@@ -912,6 +1032,7 @@ class LocalAiEntity(Entity):
         """Run the LLM agent loop with tool call iteration."""
         halt_requested = False
         strip_emojis = self.options.get(CONF_STRIP_EMOJIS)
+        empty_retry_used = False
 
         for iteration in range(MAX_TOOL_ITERATIONS):
             context.iteration = iteration
@@ -990,10 +1111,12 @@ class LocalAiEntity(Entity):
                         "prompt_tokens": meta.usage.prompt_tokens,
                         "completion_tokens": meta.usage.completion_tokens,
                         "total_tokens": meta.usage.total_tokens,
-                        "completion_tokens_details": (
+                        "completion_tokens_details": _usage_details_as_dict(
                             meta.usage.completion_tokens_details
                         ),
-                        "prompt_tokens_details": meta.usage.prompt_tokens_details,
+                        "prompt_tokens_details": _usage_details_as_dict(
+                            meta.usage.prompt_tokens_details
+                        ),
                     }
 
                 timings_dict: dict[str, Any] = {}
@@ -1009,6 +1132,14 @@ class LocalAiEntity(Entity):
                                 if not k.startswith("_")
                             }
                         )
+
+                async_record_benchmark_iteration(
+                    iteration + 1,
+                    model_args["model"],
+                    content_text,
+                    meta,
+                    timings_dict,
+                )
 
                 self.hass.bus.async_fire(
                     "local_openai_llm_generation_complete",
@@ -1038,6 +1169,26 @@ class LocalAiEntity(Entity):
 
             if not chat_log.unresponded_tool_results:
                 break
+
+            if meta.emitted_output:
+                # Re-arm the retry budget for the next empty turn.
+                empty_retry_used = False
+            elif empty_retry_used:
+                # The model answered the tool results with nothing at all on the retry
+                # as well. Sending the same request again until MAX_TOOL_ITERATIONS only
+                # hides that, so fail the request.
+                msg = (
+                    "The model returned an empty response to the tool results. "
+                    "Check the model and its chat template."
+                )
+                raise HomeAssistantError(msg)
+            else:
+                # The model answered the tool results with nothing at all. Send the
+                # same request again (sampling may differ) and fail if it does so again.
+                _LOGGER.warning(
+                    "Model returned an empty response to tool results, retrying once"
+                )
+                empty_retry_used = True
 
         return halt_requested
 
