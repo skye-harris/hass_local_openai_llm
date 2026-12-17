@@ -105,6 +105,8 @@ from .const import (
     CONF_LLAMACPP_CONFIG,
     CONF_LOCALAI_CONFIG,
     CONF_MAX_MESSAGE_HISTORY,
+    CONF_NATIVE_CONVERSATION_FALLBACK,
+    CONF_NATIVE_CONVERSATION_FALLBACK_DEFAULT,
     CONF_PARALLEL_TOOL_CALLS,
     CONF_PARALLEL_TOOL_CALLS_DISABLED,
     CONF_PARALLEL_TOOL_CALLS_ENABLED,
@@ -686,6 +688,10 @@ class ConversationFlowHandler(LocalAiSubentryFlowHandler):
             vol.Required(
                 CONF_ALWAYS_CONTINUE_CONVERSATION,
                 default=CONF_ALWAYS_CONTINUE_CONVERSATION_DEFAULT,
+            ): bool,
+            vol.Optional(
+                CONF_NATIVE_CONVERSATION_FALLBACK,
+                default=CONF_NATIVE_CONVERSATION_FALLBACK_DEFAULT,
             ): bool,
             vol.Optional(
                 CONF_TEMPERATURE,
