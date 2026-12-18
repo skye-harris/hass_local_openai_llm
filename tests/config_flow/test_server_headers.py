@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from custom_components.local_openai.config_flow import (
     LocalAiConfigFlow,
@@ -17,6 +18,7 @@ from custom_components.local_openai.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from openai import APIStatusError, AuthenticationError, NotFoundError
 
 
 @dataclass
@@ -209,3 +211,39 @@ async def test_config_flow_user_with_headers(
             result["data"][CONF_CUSTOM_HEADERS][CONF_SERVER_HEADERS]
             == case.expected_headers
         )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_errors"),
+    [(NotFoundError, None), (AuthenticationError, {"base": "cannot_connect"})],
+    ids=["models_hidden", "bad_key"],
+)
+async def test_config_flow_user_models_check(
+    hass: HomeAssistant,
+    mock_openai_client: MagicMock,
+    error: type[APIStatusError],
+    expected_errors: dict[str, str] | None,
+) -> None:
+    """Test that a 404 on /models creates the entry and a 401 does not."""
+    request = httpx.Request("GET", "http://test:8080/v1/models")
+    status = 404 if error is NotFoundError else 401
+    mock_openai_client.models.list.side_effect = error(
+        "error", response=httpx.Response(status, request=request), body=None
+    )
+
+    with patch(
+        "custom_components.local_openai.config_flow.AsyncOpenAI",
+        return_value=mock_openai_client,
+    ):
+        flow = LocalAiConfigFlow()
+        flow.hass = hass
+        flow._async_abort_entries_match = MagicMock()
+
+        result = await flow.async_step_user(
+            {"server_name": "Test", "base_url": "http://test:8080/v1"}
+        )
+
+    if expected_errors is None:
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+    else:
+        assert result["errors"] == expected_errors

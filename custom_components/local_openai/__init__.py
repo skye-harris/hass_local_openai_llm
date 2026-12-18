@@ -13,7 +13,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.util.ssl import SSL_ALPN_HTTP11_HTTP2
-from openai import AsyncOpenAI, AuthenticationError, OpenAIError
+from openai import AsyncOpenAI, AuthenticationError, NotFoundError, OpenAIError
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -257,6 +257,19 @@ async def _migrate_v5_to_v6(
     hass.config_entries.async_update_entry(entry, version=6, minor_version=0)
 
 
+async def async_check_server(client: AsyncOpenAI) -> None:
+    """Check the server answers; a 404 on /models (hidden by a gateway) is not an error."""
+    try:
+        await client.models.list()
+    except NotFoundError:
+        LOGGER.warning(
+            "%s answers 404 for /models; continuing without the model list. "
+            "If this server is not behind a gateway, check the base URL "
+            "(usually ends in /v1)",
+            client.base_url,
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: LocalAiConfigEntry) -> bool:
     """Set up Local OpenAI LLM from a config entry."""
     # Benchmark satellites only exist during a request, remove any left by a shutdown
@@ -282,8 +295,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LocalAiConfigEntry) -> b
     await hass.async_add_executor_job(lambda: client.chat)
 
     try:
-        async for _ in client.with_options(timeout=10.0).models.list():
-            break
+        await async_check_server(client.with_options(timeout=10.0))
     except AuthenticationError as err:
         LOGGER.error("Invalid API key: %s", err)
         msg = "Invalid API key"

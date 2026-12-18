@@ -36,6 +36,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.util.ssl import SSL_ALPN_HTTP11_HTTP2
 from openai import AsyncOpenAI, OpenAIError
 
+from custom_components.local_openai import async_check_server
 from custom_components.local_openai.entities.deepseek import (
     REQUEST_BODY_CONFIGURABLE_PARAMETERS as DEEPSEEK_REQUEST_BODY_CONFIGURABLE_PARAMETERS,
 )
@@ -495,7 +496,7 @@ class LocalAiConfigFlow(ConfigFlow, domain=DOMAIN):
                 client = AsyncOpenAI(**client_kwargs)
 
                 LOGGER.debug("Retrieving model list to ensure server is accessible")
-                await client.models.list()
+                await async_check_server(client)
 
                 # Test connectivity with Weaviate
                 await prepare_weaviate_class(
@@ -561,7 +562,7 @@ class LocalAiConfigFlow(ConfigFlow, domain=DOMAIN):
                 client = AsyncOpenAI(**client_kwargs)
 
                 LOGGER.debug("Retrieving model list to ensure server is accessible")
-                await client.models.list()
+                await async_check_server(client)
 
                 # Test connectivity with Weaviate
                 await prepare_weaviate_class(

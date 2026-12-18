@@ -3,6 +3,16 @@
 from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+import pytest
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    AsyncOpenAI,
+    AuthenticationError,
+    NotFoundError,
+)
+
 from custom_components.local_openai import async_migrate_entry, async_setup_entry
 from custom_components.local_openai.const import (
     CONF_AI_TASK_TOOLS_SECTION,
@@ -35,17 +45,27 @@ from custom_components.local_openai.const import (
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_MODEL
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.util.ssl import SSL_ALPN_HTTP11_HTTP2
 
 
-def _make_mock_client() -> MagicMock:
-    """Create a properly configured mock AsyncOpenAI client."""
+BASE_URL = "http://gateway:8080/v1"
+MODELS_REQUEST = httpx.Request("GET", f"{BASE_URL}/models")
+
+
+def _status_error(cls: type[APIStatusError], status: int) -> APIStatusError:
+    """Build an openai status error as the client raises it."""
+    return cls(
+        "error", response=httpx.Response(status, request=MODELS_REQUEST), body=None
+    )
+
+
+def _make_mock_client(models_error: Exception | None = None) -> MagicMock:
+    """Create a mock AsyncOpenAI client whose model list raises models_error, if given."""
     mock_client_instance = MagicMock()
-    mock_client_instance.with_options.return_value.models.list = MagicMock(
-        __aiter__=MagicMock(
-            return_value=AsyncMock(__anext__=AsyncMock(side_effect=StopAsyncIteration))
-        )
+    mock_client_instance.with_options.return_value.models.list = AsyncMock(
+        side_effect=models_error
     )
     return mock_client_instance
 
@@ -301,6 +321,38 @@ async def test_setup_entry_empty_values(hass: HomeAssistant) -> None:
     assert call_kwargs.kwargs["default_headers"] == {
         "X-NonEmpty": "has-value",
     }
+
+
+async def _setup_with_models_error(hass: HomeAssistant, err: Exception) -> bool:
+    """Set up an entry whose GET /models raises err."""
+    entry = _make_entry({CONF_MODEL: "test-model", CONF_BASE_URL: BASE_URL})
+    with (
+        patch.object(AsyncOpenAI, "__new__", return_value=_make_mock_client(err)),
+        patch.object(
+            hass.config_entries, "async_forward_entry_setups", return_value=True
+        ),
+    ):
+        return await async_setup_entry(hass, entry)
+
+
+async def test_setup_entry_accepts_hidden_models_endpoint(hass: HomeAssistant) -> None:
+    """A gateway answering 404 for /models is reachable: setup goes on."""
+    assert await _setup_with_models_error(hass, _status_error(NotFoundError, 404))
+
+
+@pytest.mark.parametrize(
+    ("err", "expected"),
+    [
+        (_status_error(AuthenticationError, 401), ConfigEntryError),
+        (APIConnectionError(request=MODELS_REQUEST), ConfigEntryNotReady),
+    ],
+)
+async def test_setup_entry_models_errors(
+    hass: HomeAssistant, err: Exception, expected: type[Exception]
+) -> None:
+    """A bad key or an unreachable server still fails setup."""
+    with pytest.raises(expected):
+        await _setup_with_models_error(hass, err)
 
 
 def _set_subentries(entry: ConfigEntry, subentries: dict) -> None:

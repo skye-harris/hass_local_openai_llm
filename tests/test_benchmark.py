@@ -318,11 +318,7 @@ def socket_enabled() -> None:
 async def client_mock() -> MagicMock:
     """Return a mocked OpenAI client."""
     client = MagicMock()
-    client.with_options.return_value.models.list = MagicMock(
-        __aiter__=MagicMock(
-            return_value=AsyncMock(__anext__=AsyncMock(side_effect=StopAsyncIteration)),
-        ),
-    )
+    client.with_options.return_value.models.list = AsyncMock()
     client.chat.completions.create = AsyncMock()
     return client
 
