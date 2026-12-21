@@ -521,7 +521,10 @@ class LocalAiConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=self.get_schema(),
+            data_schema=self.add_suggested_values_to_schema(
+                self.get_schema(),
+                user_input,
+            ),
             errors=errors,
         )
 
@@ -586,7 +589,11 @@ class LocalAiConfigFlow(ConfigFlow, domain=DOMAIN):
                     data=user_input,
                 )
 
-        options = self._get_reconfigure_entry().data.copy()
+        # After an error, show the values just entered instead of the stored ones
+        if user_input is not None:
+            options = user_input
+        else:
+            options = self._get_reconfigure_entry().data.copy()
         schema = self.add_suggested_values_to_schema(self.get_schema(), options)
 
         return self.async_show_form(
@@ -815,8 +822,6 @@ class ConversationFlowHandler(LocalAiSubentryFlowHandler):
             ):
                 errors["base"], description_placeholders["key"] = parameter_error
             else:
-                if not user_input.get(CONF_LLM_HASS_API):
-                    user_input.pop(CONF_LLM_HASS_API, None)
                 model_name = self.strip_model_pathing(
                     user_input.get(CONF_MODEL, "Local"),
                 )
@@ -834,6 +839,8 @@ class ConversationFlowHandler(LocalAiSubentryFlowHandler):
                     LOGGER.exception(f"Unexpected exception: {err}")
                     errors["base"] = "cannot_connect_weaviate"
                 else:
+                    if not user_input.get(CONF_LLM_HASS_API):
+                        user_input.pop(CONF_LLM_HASS_API, None)
                     server_name = self._get_entry().title
                     return self.async_create_entry(
                         title=f"{server_name}: {model_name} AI Agent",
@@ -842,7 +849,10 @@ class ConversationFlowHandler(LocalAiSubentryFlowHandler):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=await self.get_schema(),
+            data_schema=self.add_suggested_values_to_schema(
+                await self.get_schema(),
+                user_input,
+            ),
             errors=errors,
             description_placeholders=description_placeholders,
         )
@@ -863,9 +873,6 @@ class ConversationFlowHandler(LocalAiSubentryFlowHandler):
             ):
                 errors["base"], description_placeholders["key"] = parameter_error
             else:
-                if not user_input.get(CONF_LLM_HASS_API):
-                    user_input.pop(CONF_LLM_HASS_API, None)
-
                 try:
                     weaviate_opts = {
                         **self._get_entry().data.get(CONF_WEAVIATE_OPTIONS, {}),
@@ -879,20 +886,26 @@ class ConversationFlowHandler(LocalAiSubentryFlowHandler):
                     LOGGER.exception(f"Unexpected exception: {err}")
                     errors["base"] = "cannot_connect_weaviate"
                 else:
+                    if not user_input.get(CONF_LLM_HASS_API):
+                        user_input.pop(CONF_LLM_HASS_API, None)
                     return self.async_update_and_abort(
                         self._get_entry(),
                         self._get_reconfigure_subentry(),
                         data=user_input,
                     )
 
-        options = self._get_reconfigure_subentry().data.copy()
+        # After an error, show the values just entered instead of the stored ones
+        if user_input is not None:
+            options = user_input
+        else:
+            options = self._get_reconfigure_subentry().data.copy()
 
-        # Filter out any tool providers that no longer exist
-        llm_apis = [api.id for api in llm.async_get_apis(self.hass)]
+            # Filter out any tool providers that no longer exist
+            llm_apis = [api.id for api in llm.async_get_apis(self.hass)]
 
-        options[CONF_LLM_HASS_API] = [
-            api for api in options.get(CONF_LLM_HASS_API, []) if api in llm_apis
-        ]
+            options[CONF_LLM_HASS_API] = [
+                api for api in options.get(CONF_LLM_HASS_API, []) if api in llm_apis
+            ]
 
         schema = self.add_suggested_values_to_schema(await self.get_schema(), options)
 
@@ -1037,7 +1050,10 @@ class AITaskDataFlowHandler(LocalAiSubentryFlowHandler):
                     data=user_input,
                 )
 
-        schema = await self.get_schema()
+        schema = self.add_suggested_values_to_schema(
+            await self.get_schema(),
+            user_input,
+        )
         return self.async_show_form(
             step_id="user",
             data_schema=schema,
@@ -1067,7 +1083,11 @@ class AITaskDataFlowHandler(LocalAiSubentryFlowHandler):
                     data=user_input,
                 )
 
-        options = self._get_reconfigure_subentry().data.copy()
+        # After an error, show the values just entered instead of the stored ones
+        if user_input is not None:
+            options = user_input
+        else:
+            options = self._get_reconfigure_subentry().data.copy()
         schema = self.add_suggested_values_to_schema(await self.get_schema(), options)
 
         return self.async_show_form(
