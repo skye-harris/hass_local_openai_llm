@@ -15,13 +15,15 @@
 - OpenRouter
 - Requesty
 - Scaleway
+- TrustedRouter
 - UberLLM
 - Unsloth Studio
 - vLLM
 
 > [!NOTE]
-> Atlara, Atlas Cloud, OpenLLM, Requesty and UberLLM were added to this list by their own providers. These have been
-> verified by their developer/agent at the API level only and have not been explicitly tested with this integration.
+> Atlara, Atlas Cloud, OpenLLM, Requesty, TrustedRouter and UberLLM were added to this list by their own providers.
+> These have been verified by their developer/agent at the API level only and have not been explicitly tested with this
+> integration.
 
 ---
 
