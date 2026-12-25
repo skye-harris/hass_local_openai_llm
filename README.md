@@ -13,6 +13,7 @@
 - Ollama
 - OpenLLM
 - OpenRouter
+- Rapid-MLX
 - Requesty
 - Scaleway
 - UberLLM
