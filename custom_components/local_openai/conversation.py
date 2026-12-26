@@ -17,7 +17,6 @@ from .const import (
     CONF_ALWAYS_CONTINUE_CONVERSATION_DEFAULT,
     CONF_PARALLEL_TOOL_CALLS,
     CONF_PROMPT_WARMUP,
-    CONF_PROMPT_WARMUP_DEVICE,
     CONF_SERVER_TYPE,
     DOMAIN,
     LOGGER,
@@ -98,7 +97,6 @@ class LocalAiConversationEntity(LocalAiEntity, conversation.ConversationEntity):
 
     _attr_name = None
     _attr_supports_streaming = True
-    _preparing = False
 
     def __init__(self, entry: LocalAiConfigEntry, subentry: ConfigSubentry) -> None:
         """Initialize the agent."""
@@ -123,26 +121,29 @@ class LocalAiConversationEntity(LocalAiEntity, conversation.ConversationEntity):
             CONF_ALWAYS_CONTINUE_CONVERSATION, CONF_ALWAYS_CONTINUE_CONVERSATION_DEFAULT
         )
 
-    async def async_prepare(self, language: str | None = None) -> None:
-        """Warm the server's prefix cache while Assist transcribes the command."""
-        if not self.options.get(CONF_PROMPT_WARMUP) or self._preparing:
+    async def async_prepare(
+        self, language: str | None = None, *, device_id: str | None = None
+    ) -> None:
+        """Prepare one prefix for this caller, or a generic one for standard Assist."""
+        if not self.options.get(CONF_PROMPT_WARMUP):
             return
 
-        self._preparing = True
+        key = (language or self.hass.config.language, device_id)
+        if key in self._warmups:
+            return
+        self._warmups[key] = None
         try:
             async with asyncio.timeout(WARMUP_TIMEOUT_SECONDS):
-                await self._async_warm_prompt(language)
+                await self._async_warm_prompt(key)
         except Exception as err:
-            # Unsupported request options and provider failures must not break Assist.
             LOGGER.debug("Skipping prompt warmup (%s)", type(err).__name__)
         finally:
-            if self._warmup is not None:
-                self._warmup.finished.set()
-                self._warmup = None
-            self._preparing = False
+            if (warmup := self._warmups.pop(key)) is not None:
+                warmup.finished.set()
 
-    async def _async_warm_prompt(self, language: str | None) -> None:
+    async def _async_warm_prompt(self, key: tuple[str, str | None]) -> None:
         """Prepare an isolated prompt without a user or conversation history."""
+        language, device_id = key
         # Preparation has no user to authorize admin-only tools.
         selected = self.options.get(CONF_LLM_HASS_API, [])
         if any(
@@ -151,14 +152,12 @@ class LocalAiConversationEntity(LocalAiEntity, conversation.ConversationEntity):
         ):
             return
 
-        # Assist provides only a language. An optional representative satellite
-        # lets HA include the right tools (e.g. timers) and area instructions.
         user_input = conversation.ConversationInput(
             text="",
             context=Context(),
-            language=language or self.hass.config.language,
+            language=language,
             agent_id=self.entity_id,
-            device_id=self.options.get(CONF_PROMPT_WARMUP_DEVICE),
+            device_id=device_id,
             satellite_id=None,
             conversation_id=None,
         )
@@ -181,10 +180,12 @@ class LocalAiConversationEntity(LocalAiEntity, conversation.ConversationEntity):
 
         self._get_extra_body_args(context)
         # Custom output limits must not turn warmup into a full generation.
-        for key in ("stream_options", "max_tokens", "max_completion_tokens", "n"):
-            context.extra_body.pop(key, None)
+        for option in ("stream_options", "max_tokens", "max_completion_tokens", "n"):
+            context.extra_body.pop(option, None)
 
-        self._warmup = PromptWarmup(args["model"], system["content"], args.get("tools"))
+        self._warmups[key] = PromptWarmup(
+            args["model"], system["content"], args.get("tools")
+        )
         client = self.entry.runtime_data.with_options(max_retries=0)
         # Deliberately bypass the agent loop. Never execute returned tool calls.
         await client.chat.completions.create(

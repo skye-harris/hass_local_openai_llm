@@ -23,7 +23,6 @@ from custom_components.local_openai.const import (
     CONF_CONTEXT_INJECTION_OPTS,
     CONF_CONTEXT_INJECTION_TEMPLATE,
     CONF_PROMPT_WARMUP,
-    CONF_PROMPT_WARMUP_DEVICE,
     CONF_REQUEST_BODY_OPTS,
     CONF_REQUEST_BODY_PARAMETERS,
 )
@@ -67,7 +66,7 @@ def agent(
 async def test_warmup_settings(
     mock_conversation_entity: LocalAiConversationEntity,
 ) -> None:
-    """Show the optional device only when warmup is enabled."""
+    """Allow warmup without a permanent source device."""
     flow = ConversationFlowHandler()
     flow.hass = mock_conversation_entity.hass
     entry = mock_conversation_entity.entry
@@ -76,9 +75,7 @@ async def test_warmup_settings(
         schema = await flow.get_schema()
     markers = {str(key): key for key in schema.schema}
     assert markers[CONF_PROMPT_WARMUP].default() is False
-    visible = markers[CONF_PROMPT_WARMUP_DEVICE].visible
-    assert visible["field"] == CONF_PROMPT_WARMUP
-    assert visible["value"] is True
+    assert "prompt_warmup_device" not in markers
 
 
 async def test_disabled_by_default(
@@ -191,11 +188,11 @@ async def test_warmup_device_only_affects_preparation(
             **agent.options,
             CONF_LLM_HASS_API: ["assist"],
             CONF_PROMPT: "Device {{ llm_context.device_id }}",
-            CONF_PROMPT_WARMUP_DEVICE: "speaker",
+            "prompt_warmup_device": "legacy",
         },
     )
     try:
-        await agent.async_prepare("en")
+        await agent.async_prepare("en", device_id="speaker")
         warm = agent.entry.runtime_data.with_options.return_value.chat.completions.create.call_args.kwargs
         assert warm["messages"][0]["content"].startswith("Device speaker")
         assert any(
@@ -310,3 +307,39 @@ async def test_different_prefix_does_not_wait() -> None:
             {**args, "messages": [{"role": "system", "content": "other"}]}
         )
         wait.assert_not_awaited()
+
+
+async def test_simultaneous_devices(agent: LocalAiConversationEntity) -> None:
+    """Each preparation can complete or be cancelled independently."""
+    pending = {d: asyncio.Event() for d in ("room_a", "room_b", "None")}
+    started = {d: asyncio.Event() for d in pending}
+    agent.subentry = replace(
+        agent.subentry,
+        data={
+            **agent.options,
+            CONF_PROMPT: "Device {{ llm_context.device_id }}",
+            "prompt_warmup_device": "room_a",
+        },
+    )
+
+    async def warm(**args):
+        device = args["messages"][0]["content"].split()[1]
+        started[device].set()
+        await pending[device].wait()
+
+    create = agent.entry.runtime_data.with_options.return_value.chat.completions.create
+    create.side_effect = warm
+    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+        room_a = group.create_task(agent.async_prepare("en", device_id="room_a"))
+        room_b = group.create_task(agent.async_prepare("en", device_id="room_b"))
+        group.create_task(agent.async_prepare("en"))
+        await asyncio.gather(*(flag.wait() for flag in started.values()))
+        await agent.async_prepare("en", device_id="room_b")
+        assert create.await_count == 3
+        room_a.cancel()
+        pending["None"].set()
+        await asyncio.sleep(0)
+        assert not room_b.done()
+        assert ("en", "room_b") in agent._warmups
+        pending["room_b"].set()
+    assert not agent._warmups

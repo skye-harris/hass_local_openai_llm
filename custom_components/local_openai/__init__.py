@@ -316,6 +316,36 @@ async def async_unload_entry(hass: HomeAssistant, entry: LocalAiConfigEntry) -> 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up is called when Home Assistant is loading our component."""
     async_register_benchmark_views(hass)
+
+    async def prepare_prompt(call: service.ServiceCall) -> None:
+        """Carry device information from the satellite without impersonating a user."""
+        from homeassistant.components import conversation  # noqa: PLC0415
+        from homeassistant.helpers import device_registry as dr  # noqa: PLC0415
+
+        from .conversation import LocalAiConversationEntity  # noqa: PLC0415
+
+        agent = conversation.async_get_agent(hass, call.data["agent_id"])
+        language = call.data.get("language")
+        if isinstance(agent, LocalAiConversationEntity):
+            device = dr.async_get(hass).async_get(call.data["source_device_id"])
+            await agent.async_prepare(language, device_id=device.id if device else None)
+        elif agent is not None:
+            # Incubator may select a different agent for a follow-up.
+            await agent.async_prepare(language)
+
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        "prepare_prompt",
+        prepare_prompt,
+        vol.Schema(
+            {
+                vol.Required("agent_id"): cv.entity_id,
+                vol.Required("source_device_id"): cv.string,
+                vol.Optional("language"): cv.string,
+            }
+        ),
+    )
     service.async_register_platform_entity_service(
         hass=hass,
         service_domain=DOMAIN,
