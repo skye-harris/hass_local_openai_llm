@@ -120,6 +120,19 @@ After installation, configure the integration through Home Assistant's UI:
     - This capability uses the [Images API](https://developers.openai.com/api/reference/resources/images) spec and
       requires support from your chosen image generation server
     - Support has been developed and tested with [StableDiffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
+- Warm up the prompt while listening (conversation agents, off by default)
+    - When Assist prepares the agent during speech recognition, send the rendered system prompt and tool definitions
+      with an empty user message and a one-token output limit. The response is discarded and no tools are called.
+    - Enable this on a server with automatic prefix caching. Keep stable instructions first. Device, user and time
+      differences can shorten the reusable prefix. The actual turn still sends its full request.
+    - Assist supplies only the language during preparation. Optionally choose a device for warmup so that the
+      area and tools (especially timers) match those of your voice satellite. For a shared agent, choose a typical
+      satellite. The actual command always uses the requesting device and its own permissions.
+    - Context injection keeps the same tool filtering during preparation. The clock, retrieval results and other
+      injected context are added only to the actual turn, after any previous messages.
+    - A matching turn can wait up to 1.25 seconds for an unfinished warmup. Other turns proceed immediately.
+    - Preparation can send home data and incur provider charges even for canceled or locally handled commands.
+      Clients that only send text or never prepare the agent do not trigger warmup.
 - Always continue conversation — When a voice agent finishes speaking, passes the active voice turn back to the user in
   order to naturally continue the conversation
     - If the user speaks, the assistant continues the conversation naturally
