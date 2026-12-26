@@ -33,3 +33,24 @@ add_to_weaviate:
       example: "Cat food location"
       selector:
         text:
+
+prepare_prompt:
+  name: Prepare conversation prompt
+  description: Prepare the selected agent for the requesting device. Warmup may incur inference costs.
+  fields:
+    agent_id:
+      name: Conversation agent
+      required: true
+      selector:
+        entity:
+          domain: conversation
+    source_device_id:
+      name: Requesting device
+      required: true
+      selector:
+        device:
+    language:
+      name: Language
+      example: en
+      selector:
+        text:

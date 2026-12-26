@@ -23,7 +23,6 @@ from homeassistant.data_entry_flow import (
 from homeassistant.helpers import llm
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.selector import (
-    DeviceSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -111,7 +110,6 @@ from .const import (
     CONF_PARALLEL_TOOL_CALLS_ENABLED,
     CONF_PASS_SESSION_ID,
     CONF_PROMPT_WARMUP,
-    CONF_PROMPT_WARMUP_DEVICE,
     CONF_REQUEST_BODY_OPTS,
     CONF_REQUEST_BODY_PARAMETERS,
     CONF_SERVER_HEADERS,
@@ -687,10 +685,6 @@ class ConversationFlowHandler(LocalAiSubentryFlowHandler):
                 default=False,
             ): bool,
             vol.Required(CONF_PROMPT_WARMUP, default=False): bool,
-            Optional(
-                CONF_PROMPT_WARMUP_DEVICE,
-                visible={"field": CONF_PROMPT_WARMUP, "value": True},
-            ): DeviceSelector(),
             vol.Required(
                 CONF_ALWAYS_CONTINUE_CONVERSATION,
                 default=CONF_ALWAYS_CONTINUE_CONVERSATION_DEFAULT,

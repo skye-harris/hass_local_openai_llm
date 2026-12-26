@@ -118,7 +118,6 @@
             "max_message_history": "Max previous conversation rounds to include",
             "parallel_tool_calls": "Parallel tool calling",
             "content_injection_method": "Context injection role",
-            "prompt_warmup_device": "Device for prompt warmup",
             "prompt_warmup": "Warm up the prompt while listening",
             "always_continue_conversation": "Always continue conversation"
           },
@@ -129,7 +128,6 @@
             "parallel_tool_calls": "Allow the model to use multiple tools in a single turn",
             "temperature": "Lower for more predictable responses, higher for more randomness",
             "content_injection_method": "The message role to insert dynamic content as. See the readme for details",
-            "prompt_warmup_device": "Choose a voice satellite to include its area and supported tools during warmup. Real commands always use the actual device.",
             "prompt_warmup": "Send the system prompt and tool definitions to the server in an extra one-token request when Assist prepares this agent. This can reduce latency with prefix caching and may incur costs even for canceled requests.",
             "always_continue_conversation": "Voice assistants will always be prompted to continue the conversation"
           },
@@ -232,7 +230,6 @@
             "max_message_history": "Max previous conversation rounds to include",
             "parallel_tool_calls": "Parallel tool calling",
             "content_injection_method": "Context injection role",
-            "prompt_warmup_device": "Device for prompt warmup",
             "prompt_warmup": "Warm up the prompt while listening",
             "always_continue_conversation": "Always continue conversation"
           },
@@ -243,7 +240,6 @@
             "parallel_tool_calls": "Allow the model to use multiple tools in a single turn",
             "temperature": "Lower for more predictable responses, higher for more randomness",
             "content_injection_method": "The message role to insert dynamic content as. See the readme for details",
-            "prompt_warmup_device": "Choose a voice satellite to include its area and supported tools during warmup. Real commands always use the actual device.",
             "prompt_warmup": "Send the system prompt and tool definitions to the server in an extra one-token request when Assist prepares this agent. This can reduce latency with prefix caching and may incur costs even for canceled requests.",
             "always_continue_conversation": "Voice assistants will always be prompted to continue the conversation"
           },

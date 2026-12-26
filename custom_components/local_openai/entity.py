@@ -351,10 +351,10 @@ class LocalAiEntity(Entity):
     """Base entity for Open Router."""
 
     _attr_has_entity_name = True
-    _warmup: PromptWarmup | None = None
 
     def __init__(self, entry: LocalAiConfigEntry, subentry: ConfigSubentry) -> None:
         """Initialize the entity."""
+        self._warmups: dict[tuple[str, str | None], PromptWarmup | None] = {}
         self.entry = entry
         self.subentry = subentry
         self.model = subentry.data[CONF_MODEL]
@@ -1081,8 +1081,13 @@ class LocalAiEntity(Entity):
                 ),
             )
 
-        if self._warmup is not None:
-            await self._warmup.async_wait_if_matching(model_args)
+        if user_input is not None and self._warmups:
+            key = (
+                user_input.language or self.hass.config.language,
+                user_input.device_id,
+            )
+            if (warmup := self._warmups.get(key)) is not None:
+                await warmup.async_wait_if_matching(model_args)
 
         client = self.entry.runtime_data
 
