@@ -1,17 +1,20 @@
-homeassistant>=2026.11.0b0
+homeassistant>=2026.12.3
 ruff==0.13.2
 flake8
 flake8-docstrings
 pytest
 pytest-cov
-# Replaces pytest-homeassistant-custom-component from 2026.11, install from PyPI once it is published there
-pytest-home-assistant @ https://github.com/home-assistant/core/archive/refs/tags/2026.11.0b0.tar.gz#subdirectory=packages/pytest-home-assistant
+pytest-homeassistant>=2026.12.3
 pytest-asyncio
-hassil
-home-assistant-intents
+hassil>=3.13.1
 openai>=2.8.0
 demoji>=1.1.0
 pre-commit
 gazetteer_matcher>=1.2.0
 # httpx2 needs h2 for the HTTP/2 ALPN client; the HA image ships it via requirements_all
 h2>=4.4.1
+
+# pytest-homeassistant 2026.12.2 patches habluetooth.util.recover_adapter,
+# which was renamed in habluetooth 10; comes in transitively via
+# homeassistant -> home-assistant-bluetooth -> habluetooth (>=4.0)
+habluetooth<10
