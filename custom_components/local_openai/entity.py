@@ -125,6 +125,9 @@ _LOGGER = logging.getLogger(__name__)
 # Max number of back and forth with the LLM to generate a response
 MAX_TOOL_ITERATIONS = 10
 
+# Cap the extra wait when speech recognition beats a cold prefill.
+WARMUP_WAIT_SECONDS = 1.25
+
 # Check if HA supports thinking_content (2026.4+)
 _SUPPORTS_THINKING = "thinking_content" in getattr(
     conversation.AssistantContent,
@@ -316,10 +319,39 @@ def _usage_details_as_dict(details: Any) -> dict | None:
     return None
 
 
+@dataclass
+class PromptWarmup:
+    """An in-flight prefix. Only the completion signal is shared with real turns."""
+
+    model: str
+    prompt: str
+    tools: list | None
+    finished: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def async_wait_if_matching(self, args: dict[str, Any]) -> None:
+        """Give the server time to publish a matching prefix before decoding."""
+        messages = args["messages"]
+        if (
+            args["model"] != self.model
+            or args.get("tools") != self.tools
+            or not messages
+            or messages[0]["role"] != "system"
+            or not messages[0]["content"].startswith(self.prompt)
+        ):
+            return
+
+        try:
+            async with asyncio.timeout(WARMUP_WAIT_SECONDS):
+                await self.finished.wait()
+        except TimeoutError:
+            _LOGGER.debug("Prompt warmup still running, proceeding with the turn")
+
+
 class LocalAiEntity(Entity):
     """Base entity for Open Router."""
 
     _attr_has_entity_name = True
+    _warmup: PromptWarmup | None = None
 
     def __init__(self, entry: LocalAiConfigEntry, subentry: ConfigSubentry) -> None:
         """Initialize the entity."""
@@ -584,9 +616,25 @@ class LocalAiEntity(Entity):
         method: str | None,
         tools: list[ChatCompletionFunctionToolParam] | None,
         user_input: conversation.ConversationInput | None,
+        *,
+        prepare: bool = False,
     ) -> tuple[list, list[ChatCompletionFunctionToolParam] | None]:
         """Decide whether to inject context into the message stream."""
         if method and messages and messages[-1].get("role") == "user":
+            # Keep the same sorted tool prefix for preparation and generation.
+            if tools:
+                tools = [
+                    tool
+                    for tool in tools
+                    if not tool["function"]["name"].endswith("GetDateTime")
+                ]
+
+            # Context belongs immediately before the current user message.
+            # During preparation we don't know the history that precedes it.
+            # Warming past that boundary can prevent a cache hit on follow-ups.
+            if prepare:
+                return messages, tools
+
             device_id = user_input.device_id if user_input else None
             area = None
             floor = None
@@ -681,13 +729,6 @@ class LocalAiEntity(Entity):
 
             if inject_content:
                 messages = self._inject_content(method, inject_content, messages)
-                # _intent_call_names() maps to the full tool list: keep intent tools.
-                if tools:
-                    tools = [
-                        tool
-                        for tool in tools
-                        if not tool["function"]["name"].endswith("GetDateTime")
-                    ]
         return messages, tools
 
     def _accumulate_tool_call(
@@ -928,16 +969,16 @@ class LocalAiEntity(Entity):
                 for error_delta in tool_error_deltas:
                     yield error_delta
 
-    async def _async_handle_chat_log(
+    async def _async_build_model_args(
         self,
         chat_log: conversation.ChatLog,
-        structure_name: str | None = None,
-        structure: vol.Schema | None = None,
-        user_input: conversation.ConversationInput | None = None,
+        context: AgentContext,
         *,
-        parallel_tool_calls: bool | None = None,
-    ) -> None:
-        """Generate an answer for the chat log."""
+        parallel_tool_calls: bool | None,
+        user_input: conversation.ConversationInput | None = None,
+        prepare: bool = False,
+    ) -> dict[str, Any]:
+        """Build the same prompt and tool schemas for preparation and generation."""
         options = self.options
 
         max_message_history = options.get(CONF_MAX_MESSAGE_HISTORY)
@@ -954,8 +995,6 @@ class LocalAiEntity(Entity):
         # Omit when unset; leave parallel_tool_calls to the provider default.
         if parallel_tool_calls is not None:
             model_args["parallel_tool_calls"] = parallel_tool_calls
-
-        context = AgentContext(conversation_id=chat_log.conversation_id)
 
         # Merge custom HTTP headers (with per-request Jinja2 template rendering)
         custom_headers = await self._async_get_custom_headers(context)
@@ -993,6 +1032,9 @@ class LocalAiEntity(Entity):
             _rename_tool_calls(messages, intent_call_names), max_message_history
         )
 
+        if prepare:
+            messages.append({"role": "user", "content": ""})
+
         context_opts = options.get(CONF_CONTEXT_INJECTION_OPTS, {})
         method = context_opts.get(CONF_CONTENT_INJECTION_METHOD)
         messages, tools = await self._maybe_inject_context(
@@ -1000,11 +1042,32 @@ class LocalAiEntity(Entity):
             method,
             tools,
             user_input,
+            prepare=prepare,
         )
         model_args["messages"] = messages
 
         if tools:
             model_args["tools"] = tools
+
+        return model_args
+
+    async def _async_handle_chat_log(
+        self,
+        chat_log: conversation.ChatLog,
+        structure_name: str | None = None,
+        structure: vol.Schema | None = None,
+        user_input: conversation.ConversationInput | None = None,
+        *,
+        parallel_tool_calls: bool | None = None,
+    ) -> bool:
+        """Generate an answer for the chat log."""
+        context = AgentContext(conversation_id=chat_log.conversation_id)
+        model_args = await self._async_build_model_args(
+            chat_log,
+            context,
+            parallel_tool_calls=parallel_tool_calls,
+            user_input=user_input,
+        )
 
         if structure:
             if TYPE_CHECKING:
@@ -1017,6 +1080,9 @@ class LocalAiEntity(Entity):
                     chat_log.llm_api,
                 ),
             )
+
+        if self._warmup is not None:
+            await self._warmup.async_wait_if_matching(model_args)
 
         client = self.entry.runtime_data
 
