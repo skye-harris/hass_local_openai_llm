@@ -1834,3 +1834,22 @@ class TestParallelToolCallsOptIn:
             )
 
         assert captured["parallel_tool_calls"] is False
+
+
+class TestConvertEmptyAssistantReply:
+    """An assistant turn without text or tool calls must not send null content."""
+
+    @pytest.mark.parametrize("thinking_content", [None, "Only reasoning."])
+    async def test_empty_reply_sends_empty_string(
+        self,
+        hass: HomeAssistant,
+        mock_conversation_entity: conversation.ConversationAgent,
+        thinking_content: str | None,
+    ):
+        """Ollama rejects an assistant message with null content and no tool calls."""
+        entity: LocalAiConversationEntity = mock_conversation_entity
+        content = MockContent(content=None, thinking_content=thinking_content)
+
+        message = await entity._convert_content_to_chat_message(content)
+
+        assert message == {"role": "assistant", "content": ""}

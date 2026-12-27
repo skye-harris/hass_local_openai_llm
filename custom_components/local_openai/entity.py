@@ -522,6 +522,10 @@ class LocalAiEntity(Entity):
                     )
                     for tool_call in content.tool_calls
                 ]
+            else:
+                # A reply with no text (e.g. only reasoning) is kept in the chat log.
+                # Ollama rejects null content unless the message has tool calls.
+                param["content"] = content.content or ""
             return param
         _LOGGER.warning("Could not convert message to Completions API: %s", content)
         return None
