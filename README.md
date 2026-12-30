@@ -5,6 +5,7 @@
 - Atlara
 - Atlas Cloud
 - Basalt
+- Cheaper Inference
 - DeepSeek
 - Google (Gemini)
 - llama.cpp
@@ -22,6 +23,7 @@
 > [!NOTE]
 > Atlara, Atlas Cloud, OpenLLM, Requesty and UberLLM were added to this list by their own providers. These have been
 > verified by their developer/agent at the API level only and have not been explicitly tested with this integration.
+> The Cheaper Inference setup below was supplied by the provider and has not been tested in Home Assistant.
 
 ---
 
@@ -83,6 +85,10 @@ After installation, configure the integration through Home Assistant's UI:
 2. Click `Add Integration`.
 3. Search for `Local OpenAI LLM`.
 4. Follow the setup wizard to configure your desired services.
+
+For Cheaper Inference, choose **Generic OpenAI-Compatible** as the **Server Type**, set **Server URL** to
+`https://api.cheaperinference.com/v1` and enter your Cheaper Inference **API key**. When adding a conversation
+agent, choose a model that supports streaming and tool calls, such as `gpt-5.4-mini`.
 
 ---
 
